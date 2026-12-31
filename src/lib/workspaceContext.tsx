@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { makeId } from './utils';
 import type {
+  ActiveZipMeta,
   AgentActivityEvent,
   AuditSummary,
   ChatMessage,
@@ -83,8 +84,10 @@ interface WorkspaceContextValue {
     attachmentName?: string;
     attachmentSubtitle?: string;
     archiveId?: string;
+    archiveMeta?: ActiveZipMeta;
     onConversationReady?: (conversationId: string) => void;
   }) => Promise<void>;
+  setConversationArchive: (conversationId: string, archiveMeta: ActiveZipMeta | null) => void;
 
   // Jobs & Events
   jobs: JobRecord[];
@@ -521,6 +524,19 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setIsAgentRunning(false);
   }, []);
 
+  const setConversationArchive = useCallback(
+    (conversationId: string, archiveMeta: ActiveZipMeta | null) => {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conversationId
+            ? { ...c, archiveMeta, updatedAt: new Date().toISOString() }
+            : c,
+        ),
+      );
+    },
+    [],
+  );
+
   const sendAgentMessage = useCallback(
     async (opts: {
       prompt: string;
@@ -531,6 +547,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       attachmentName?: string;
       attachmentSubtitle?: string;
       archiveId?: string;
+      archiveMeta?: ActiveZipMeta;
       onConversationReady?: (conversationId: string) => void;
     }) => {
       let targetConv = activeConversation;
@@ -552,6 +569,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           : targetConv.title;
 
       const convId = targetConv.id;
+      const nextArchiveMeta =
+        opts.archiveMeta !== undefined ? opts.archiveMeta : targetConv.archiveMeta;
+      const effectiveArchiveId = opts.archiveId || nextArchiveMeta?.archiveId;
       opts.onConversationReady?.(convId);
       const priorMessages = targetConv.messages;
       let workingMessages: ChatMessage[] = [...priorMessages, userMsg];
@@ -560,7 +580,13 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setConversations((prev) =>
         prev.map((c) =>
           c.id === convId
-            ? { ...c, title: updatedTitle, messages: workingMessages, updatedAt: new Date().toISOString() }
+            ? {
+                ...c,
+                title: updatedTitle,
+                messages: workingMessages,
+                archiveMeta: nextArchiveMeta,
+                updatedAt: new Date().toISOString(),
+              }
             : c,
         ),
       );
@@ -601,7 +627,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             tier: opts.tier || defaultModelTier,
             useSearchGrounding: opts.useSearchGrounding,
             useMapsGrounding: opts.useMapsGrounding,
-            archiveId: opts.archiveId,
+            archiveId: effectiveArchiveId,
             history: priorMessages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
             projectContext: {
               name: activeProject.name,
@@ -667,6 +693,29 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               setAudit(cSum.audit);
             } else if (payload.kind === 'domainDiagnostics' && payload.data) {
               setDomainDiagnostics(payload.data as DomainDiagnostics);
+            } else if (payload.kind === 'archiveUpdated' && payload.data) {
+              const d = payload.data as Record<string, unknown>;
+              const updatedMeta: ActiveZipMeta = {
+                archiveId: String(d.archiveId || ''),
+                name: String(d.name || 'archive.zip'),
+                extractedCount: Number(d.extractedCount || 0),
+                binaryCount: Number(d.binaryCount || 0),
+                revision: Number(d.revision || 1),
+                changeCount: Number(d.changeCount || 0),
+                canUndo: Boolean(d.canUndo),
+                framework: String(d.framework || 'Archive'),
+                isCodebase: Boolean(d.isCodebase),
+                healthScore: Number(d.healthScore ?? 100),
+                issueCount: Array.isArray(d.topIssues) ? d.topIssues.length : 0,
+                excludedSecretsCount: Array.isArray(d.excludedSecrets) ? d.excludedSecrets.length : 0,
+              };
+              setConversations((prev) =>
+                prev.map((c) =>
+                  c.id === convId
+                    ? { ...c, archiveMeta: updatedMeta, updatedAt: new Date().toISOString() }
+                    : c,
+                ),
+              );
             }
           } else if (eventName === 'internal_event' && payload.event) {
             const evt = payload.event as AgentActivityEvent;
@@ -821,6 +870,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         isAgentRunning,
         stopAgent,
         sendAgentMessage,
+        setConversationArchive,
         jobs,
         agentEvents,
         monitoringSnapshots,

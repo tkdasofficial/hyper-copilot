@@ -36,12 +36,21 @@ import {
 import { isSecretFilePath } from './server/seoAudit.ts';
 import { encryptSecret, isVaultConfigured } from './server/vault.ts';
 import {
+  deleteArchiveFile,
   deleteStoredArchive,
   extractAndStoreZip,
+  getArchiveDiffReport,
+  getArchiveFileForDownload,
   getStoredArchive,
   MAX_ZIP_UPLOAD_BYTES,
+  patchArchiveFile,
   readArchiveFile,
+  renameArchiveFile,
+  repackArchiveToZipBuffer,
+  searchArchiveFiles,
   toArchiveSummary,
+  undoArchiveChange,
+  writeArchiveFile,
 } from './server/zipService.ts';
 import { processUploadedFile } from './server/fileProcessor.ts';
 import { PUBLIC_CONFIG } from './supabase/config/index.ts';
@@ -223,8 +232,10 @@ app.post('/api/agent/stream', optionalAuth, rateLimit(25), async (req: AuthedReq
   res.flushHeaders?.();
 
   let closed = false;
-  req.on('close', () => {
-    closed = true;
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      closed = true;
+    }
   });
 
   const emitter = {
@@ -629,6 +640,181 @@ app.get('/api/zip/:archiveId/file', optionalAuth, (req: AuthedRequest, res) => {
     return;
   }
   res.json(file);
+});
+
+app.get('/api/zip/:archiveId/file/download', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!filePath) {
+    res.status(400).json({ error: 'Provide a relative file path.' });
+    return;
+  }
+  const file = getArchiveFileForDownload(String(req.params.archiveId || ''), filePath, ownerId);
+  if (!file) {
+    res.status(404).json({ error: 'File not found in archive or blocked for security reasons.' });
+    return;
+  }
+  res.setHeader('Content-Type', file.contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename.replace(/"/g, '')}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(file.buffer);
+});
+
+app.get('/api/zip/:archiveId/search', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const pathFilter = typeof req.query.path === 'string' ? req.query.path : undefined;
+  const maxResults = req.query.limit ? Number(req.query.limit) : undefined;
+  if (!q.trim()) {
+    res.status(400).json({ error: 'Provide a non-empty search query (q).' });
+    return;
+  }
+  const result = searchArchiveFiles(String(req.params.archiveId || ''), q, ownerId, {
+    pathFilter,
+    maxResults: Number.isFinite(maxResults) ? maxResults : undefined,
+  });
+  if (!result) {
+    res.status(404).json({ error: 'ZIP archive not found or expired.' });
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/zip/:archiveId/file', optionalAuth, rateLimit(40), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    path: z.string().min(1).max(300),
+    content: z.string().max(350_000),
+    summary: z.string().max(200).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid path and file content.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = writeArchiveFile(
+    String(req.params.archiveId || ''),
+    parsed.data.path,
+    parsed.data.content,
+    ownerId,
+    parsed.data.summary,
+  );
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.patch('/api/zip/:archiveId/file', optionalAuth, rateLimit(40), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    path: z.string().min(1).max(300),
+    search: z.string().min(1).max(120_000),
+    replace: z.string().max(120_000),
+    replaceAll: z.boolean().optional(),
+    summary: z.string().max(200).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide valid path, search, and replace fields.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = patchArchiveFile(
+    String(req.params.archiveId || ''),
+    parsed.data.path,
+    parsed.data.search,
+    parsed.data.replace,
+    ownerId,
+    { replaceAll: parsed.data.replaceAll, summary: parsed.data.summary },
+  );
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/zip/:archiveId/rename', optionalAuth, rateLimit(40), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    from: z.string().min(1).max(300),
+    to: z.string().min(1).max(300),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide valid from and to file paths.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = renameArchiveFile(
+    String(req.params.archiveId || ''),
+    parsed.data.from,
+    parsed.data.to,
+    ownerId,
+  );
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.delete('/api/zip/:archiveId/file', optionalAuth, rateLimit(40), (req: AuthedRequest, res) => {
+  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!filePath) {
+    res.status(400).json({ error: 'Provide a relative file path to delete.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = deleteArchiveFile(String(req.params.archiveId || ''), filePath, ownerId);
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.get('/api/zip/:archiveId/diff', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const diff = getArchiveDiffReport(String(req.params.archiveId || ''), ownerId);
+  if (!diff) {
+    res.status(404).json({ error: 'ZIP archive not found or expired.' });
+    return;
+  }
+  res.json(diff);
+});
+
+app.post('/api/zip/:archiveId/undo', optionalAuth, rateLimit(30), (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = undoArchiveChange(String(req.params.archiveId || ''), ownerId);
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.get('/api/zip/:archiveId/export', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const filename = typeof req.query.filename === 'string' ? req.query.filename : undefined;
+  const includeChangeManifest = req.query.manifest === '1' || req.query.manifest === 'true';
+  try {
+    const packed = await repackArchiveToZipBuffer(String(req.params.archiveId || ''), ownerId, {
+      filename,
+      includeChangeManifest,
+    });
+    if (!packed) {
+      res.status(404).json({ error: 'ZIP archive not found or expired.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${packed.filename.replace(/"/g, '')}"`);
+    res.setHeader('X-Archive-Revision', String(packed.revision));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(packed.buffer);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to repack ZIP archive.' });
+  }
 });
 
 app.delete('/api/zip/:archiveId', optionalAuth, (req: AuthedRequest, res) => {

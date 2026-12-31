@@ -3,7 +3,11 @@ import { inspectPublicGitHubRepo } from './github.ts';
 import type { AgentActivityEvent, AgentRunResult } from './agentOrchestrator.ts';
 import type { GroundedSource, ModelTier } from './modelRegistry.ts';
 import { PUBLIC_CONFIG } from '../supabase/config/index.ts';
-import { buildArchiveContextForAI, getStoredArchive } from './zipService.ts';
+import {
+  buildArchiveContextForAI,
+  getStoredArchive,
+  parseAndExecuteArchiveOps,
+} from './zipService.ts';
 
 const REQUEST_TIMEOUT_MS = 50_000;
 
@@ -339,8 +343,25 @@ export async function runSupabaseAgentChat(params: {
     }
   }
 
+  let replyText = chatRes.reply;
+  if (params.archiveId && params.ownerId) {
+    const opsResult = await parseAndExecuteArchiveOps(
+      params.archiveId,
+      params.ownerId,
+      chatRes.reply,
+    );
+    replyText = opsResult.cleanedReply;
+    if (opsResult.appliedChanges.length > 0 || opsResult.downloads.length > 0) {
+      structuredArtifacts.archiveChanges = opsResult.appliedChanges;
+      structuredArtifacts.archiveDownloads = opsResult.downloads;
+      if (opsResult.updatedSummary) {
+        structuredArtifacts.archiveUpdated = opsResult.updatedSummary;
+      }
+    }
+  }
+
   return {
-    reply: chatRes.reply,
+    reply: replyText,
     modelUsed: chatRes.modelUsed,
     tier: chatRes.tier,
     events,

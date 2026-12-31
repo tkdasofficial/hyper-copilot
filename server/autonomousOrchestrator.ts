@@ -5,7 +5,13 @@ import { runSandboxCommand } from './sandboxRunner.ts';
 import { isGeminiConfigured, type GroundedSource, type ModelTier } from './modelRegistry.ts';
 import { runMasterAgent, type AgentActivityEvent } from './agentOrchestrator.ts';
 import { callSupabaseChat } from './supabaseChat.ts';
-import { buildArchiveContextForAI, getStoredArchive } from './zipService.ts';
+import {
+  buildArchiveContextForAI,
+  getStoredArchive,
+  parseAndExecuteArchiveOps,
+  type ArchiveDownloadArtifact,
+  type ArchiveOpResult,
+} from './zipService.ts';
 import {
   analyzeTaskIntent,
   buildInitialAcknowledgement,
@@ -40,6 +46,9 @@ export interface StreamedMessagePayload {
     reason: string;
     approved?: boolean;
   };
+  archiveDownloads?: ArchiveDownloadArtifact[];
+  archiveChanges?: ArchiveOpResult[];
+  archiveId?: string;
 }
 
 export interface StreamEmitter {
@@ -254,6 +263,27 @@ export async function runAutonomousOrchestration(params: {
     const attachedArchive = params.archiveId
       ? getStoredArchive(params.archiveId, params.ownerId)
       : null;
+    const archiveExpired = Boolean(params.archiveId && !attachedArchive);
+    if (archiveExpired) {
+      emitMessage(
+        task,
+        {
+          id: makeId('msg'),
+          role: 'assistant',
+          content:
+            'Your previously uploaded ZIP archive has expired or the server restarted since upload. Please re-attach the `.zip` file so I can read, edit, and repack it directly.',
+          messageType: 'error_recovery',
+          taskId: task.id,
+          createdAt: new Date().toISOString(),
+        },
+        params.emitter,
+      );
+      transition(task, 'COMPLETED', 'Archive expired notice sent', params.emitter);
+      task.completedAt = new Date().toISOString();
+      saveTask(task);
+      params.emitter.send('done', { taskId: task.id, status: 'COMPLETED' });
+      return;
+    }
     const intent = analyzeTaskIntent(params.prompt, {
       projectWebsiteUrl: params.projectContext?.websiteUrl,
       projectRepoUrl: params.projectContext?.repoUrl,
@@ -277,6 +307,7 @@ export async function runAutonomousOrchestration(params: {
           location: params.location,
           ownerId: params.ownerId,
           projectId: params.projectId,
+          archiveId: attachedArchive?.id,
         });
         if (checkCancelled(task, params.emitter)) return;
         for (const e of res.events) recordEvent(task, e, params.emitter);
@@ -296,11 +327,15 @@ export async function runAutonomousOrchestration(params: {
           params.emitter,
         );
       } else {
+        const zipToolCtx = attachedArchive
+          ? buildArchiveContextForAI(attachedArchive, params.prompt).context
+          : undefined;
         const res = await callSupabaseChat({
           action: 'chat',
           prompt: params.prompt,
           history: params.history,
           projectContext: params.projectContext,
+          toolContext: zipToolCtx,
           tier: params.tier || 'general',
           useSearchGrounding: params.useSearchGrounding,
           useMapsGrounding: params.useMapsGrounding,
@@ -866,7 +901,7 @@ export async function runAutonomousOrchestration(params: {
     transition(task, 'FINALIZATION', 'Generating final report', params.emitter);
 
     const finalPrompt = attachedArchive
-      ? `${params.prompt}\n\nInstructions for the attached ZIP archive: Base every finding strictly on the extracted files and static analysis provided in tool context. If this is a codebase or source project, summarize the architecture, stack, entry points, and key modules clearly. If the user asked to debug, review, audit, or fix issues, identify exact root causes with file paths/line numbers and provide concrete corrected code snippets. Never invent files or claim you read files listed as omitted.`
+      ? `${params.prompt}\n\nInstructions for the attached ZIP archive (${attachedArchive.name}, archiveId: ${attachedArchive.id}): Base every finding strictly on the extracted files and static analysis provided in tool context. If this is a codebase or source project, summarize the architecture, stack, entry points, and key modules clearly. If the user asks to debug, review, audit, or fix issues, identify exact root causes with file paths/line numbers. If the user asks to edit, modify, create, patch, rename, delete, undo, repack into a ZIP, or give downloadable individual files, emit a single valid \`\`\`json:archive-ops block so the backend executes the changes directly and attaches verified download links. Never invent files or claim you read files listed as omitted.`
       : params.prompt;
 
     const requestedFinalTier: ModelTier = params.tier === 'deep' ? 'deep' : params.tier === 'fast' ? 'fast' : 'general';
@@ -898,6 +933,46 @@ export async function runAutonomousOrchestration(params: {
 
     if (checkCancelled(task, params.emitter)) return;
 
+    let finalContent = finalRes.reply;
+    let archiveDownloads: ArchiveDownloadArtifact[] | undefined;
+    let archiveChanges: ArchiveOpResult[] | undefined;
+
+    if (attachedArchive) {
+      const opsResult = await parseAndExecuteArchiveOps(
+        attachedArchive.id,
+        params.ownerId,
+        finalRes.reply,
+      );
+      finalContent = opsResult.cleanedReply;
+      if (opsResult.appliedChanges.length > 0) {
+        archiveChanges = opsResult.appliedChanges;
+        const okCount = opsResult.appliedChanges.filter((c) => c.ok).length;
+        const failCount = opsResult.appliedChanges.length - okCount;
+        recordEvent(
+          task,
+          {
+            id: makeId('evt'),
+            timestamp: new Date().toISOString(),
+            tool: 'modify_zip_archive',
+            label: `Updated ${attachedArchive.name}`,
+            status: failCount > 0 && okCount === 0 ? 'failed' : 'completed',
+            detail: `${okCount} succeeded${failCount > 0 ? ` · ${failCount} skipped` : ''}`,
+            durationMs: 1,
+          },
+          params.emitter,
+        );
+      }
+      if (opsResult.downloads.length > 0) {
+        archiveDownloads = opsResult.downloads;
+      }
+      if (opsResult.updatedSummary) {
+        params.emitter.send('artifact', {
+          kind: 'archiveUpdated',
+          data: opsResult.updatedSummary,
+        });
+      }
+    }
+
     const dedupedSources = Array.from(
       new Map([...collectedSources, ...finalRes.sources].map((s) => [s.url, s])).values(),
     );
@@ -907,13 +982,16 @@ export async function runAutonomousOrchestration(params: {
       {
         id: makeId('msg'),
         role: 'assistant',
-        content: finalRes.reply,
+        content: finalContent,
         messageType: 'final_report',
         taskId: task.id,
         createdAt: new Date().toISOString(),
         modelUsed: finalRes.modelUsed,
         sources: dedupedSources,
         events: task.events.length > 0 ? task.events : undefined,
+        archiveDownloads,
+        archiveChanges,
+        archiveId: attachedArchive?.id,
       },
       params.emitter,
     );

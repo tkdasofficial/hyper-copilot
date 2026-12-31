@@ -14,9 +14,12 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileArchive,
+  FileCode2,
   FileText,
   Flag,
   FolderGit2,
+  FolderOpen,
   Globe,
   Image as ImageIcon,
   Link2,
@@ -24,6 +27,7 @@ import {
   Mic,
   MicOff,
   Paperclip,
+  RotateCcw,
   Search,
   ShieldCheck,
   Square,
@@ -39,9 +43,10 @@ import { downloadTextFile, isValidSafeUrl } from '../lib/utils';
 import { segmentAssistantMessage, type ClassifiedSegment } from '../lib/responseClassifier';
 import { FormatPreviewCard } from '../components/FormatPreviewCard';
 import { FileAttachmentCard, type AttachmentStatus } from '../components/FileAttachmentCard';
+import { ArchiveManagerDrawer } from '../components/ArchiveManagerDrawer';
 import { CHAT_TASK_MODES, TaskModeSelector, type ChatTaskMode } from '../components/TaskModeSelector';
 import { BrandIcon } from '../components/BrandIcon';
-import type { AgentActivityEvent, ChatMessage } from '../types';
+import type { ActiveZipMeta, AgentActivityEvent, ChatMessage } from '../types';
 
 /* ── Marquee rows mirroring super-copilot EmptyState.tsx ── */
 interface StarterChip {
@@ -491,6 +496,75 @@ const MessageItem: React.FC<{
             </div>
           )}
 
+          {((message.archiveChanges && message.archiveChanges.length > 0) ||
+            (message.archiveDownloads && message.archiveDownloads.length > 0)) &&
+            allDone && (
+              <div className="rounded-[22px] border border-border bg-card p-3.5 space-y-3 animate-card-enter">
+                {message.archiveChanges && message.archiveChanges.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                      Archive Updates
+                    </div>
+                    <div className="space-y-1">
+                      {message.archiveChanges.map((chg, idx) => (
+                        <div
+                          key={`${chg.op}-${chg.path || idx}-${idx}`}
+                          className="flex items-center justify-between gap-2 rounded-full bg-muted/60 px-3 py-1.5 text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`shrink-0 text-[10px] font-semibold uppercase tracking-wide ${
+                                chg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'
+                              }`}
+                            >
+                              {chg.ok ? chg.op : 'skipped'}
+                            </span>
+                            <span className="truncate text-foreground/95" title={chg.message}>
+                              {chg.message}
+                            </span>
+                          </div>
+                          {chg.ok && (chg.linesAdded != null || chg.linesRemoved != null) && (
+                            <span className="font-mono text-[11px] shrink-0 text-muted-foreground">
+                              {chg.linesAdded ? <span className="text-emerald-600 dark:text-emerald-400">+{chg.linesAdded}</span> : null}
+                              {chg.linesAdded && chg.linesRemoved ? '/' : ''}
+                              {chg.linesRemoved ? <span className="text-destructive">-{chg.linesRemoved}</span> : null}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {message.archiveDownloads && message.archiveDownloads.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {message.archiveDownloads
+                      .filter((dl) => dl.url.startsWith('/api/zip/'))
+                      .map((dl, idx) => (
+                        <a
+                          key={`${dl.url}-${idx}`}
+                          href={dl.url}
+                          download={dl.filename}
+                          className={
+                            dl.kind === 'zip'
+                              ? 'inline-flex items-center gap-1.5 rounded-full bg-foreground text-background px-3.5 py-1.5 text-xs font-medium hover:opacity-85 transition-opacity'
+                              : 'inline-flex items-center gap-1.5 rounded-full border border-border bg-background text-foreground px-3 py-1.5 text-xs font-medium hover:bg-accent transition-colors max-w-[260px]'
+                          }
+                        >
+                          {dl.kind === 'zip' ? (
+                            <FileArchive className="w-3.5 h-3.5 shrink-0" />
+                          ) : (
+                            <FileCode2 className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+                          )}
+                          <span className="truncate">{dl.kind === 'zip' ? dl.label : dl.filename}</span>
+                          <Download className="w-3 h-3 shrink-0 opacity-80" />
+                        </a>
+                      ))}
+                  </div>
+                )}
+              </div>
+            )}
+
           {message.sources && message.sources.length > 0 && allDone && (
             <div className="flex flex-wrap gap-1.5 pt-0.5">
               {message.sources.slice(0, 8).map((src, idx) =>
@@ -614,17 +688,6 @@ const MarqueeRow: React.FC<{
   );
 };
 
-interface ActiveZipMeta {
-  archiveId: string;
-  name: string;
-  extractedCount: number;
-  framework: string;
-  isCodebase: boolean;
-  healthScore: number;
-  issueCount: number;
-  excludedSecretsCount: number;
-}
-
 async function fileToBase64(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const chunkSize = 0x8000;
@@ -670,6 +733,7 @@ export const AgentChatView: React.FC = () => {
     isAgentRunning,
     stopAgent,
     sendAgentMessage,
+    setConversationArchive,
     prefillPrompt,
     setPrefillPrompt,
   } = useWorkspace();
@@ -678,17 +742,15 @@ export const AgentChatView: React.FC = () => {
   const [taskMode, setTaskMode] = useState<ChatTaskMode>('general');
   const [uploadedFile, setUploadedFile] = useState<UploadedFileCard | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
-  const [archivesByConv, setArchivesByConv] = useState<Record<string, ActiveZipMeta>>({});
   const [pendingArchive, setPendingArchive] = useState<ActiveZipMeta | null>(null);
+  const [archiveManagerOpen, setArchiveManagerOpen] = useState(false);
   const [thinkingPhase, setThinkingPhase] = useState<ThinkingPhase>('thinking');
   const [isListening, setIsListening] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const isUploadingFile = uploadedFile?.status === 'uploading';
 
-  const activeConvArchive = activeConversation?.id
-    ? archivesByConv[activeConversation.id] || null
-    : null;
+  const activeConvArchive = activeConversation?.archiveMeta || null;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -891,11 +953,7 @@ export const AgentChatView: React.FC = () => {
       attachmentName,
       attachmentSubtitle,
       archiveId: archiveToUse?.archiveId,
-      onConversationReady: (convId) => {
-        if (stagedZip) {
-          setArchivesByConv((prev) => ({ ...prev, [convId]: stagedZip }));
-        }
-      },
+      archiveMeta: stagedZip || activeConvArchive || undefined,
     });
   };
 
@@ -1010,6 +1068,10 @@ export const AgentChatView: React.FC = () => {
           archiveId: data.archiveId,
           name: String(data.name || file.name),
           extractedCount: Number(data.extractedCount || 0),
+          binaryCount: Number(data.binaryCount || 0),
+          revision: Number(data.revision || 1),
+          changeCount: Number(data.changeCount || 0),
+          canUndo: Boolean(data.canUndo),
           framework: String(data.framework || 'Archive'),
           isCodebase: Boolean(data.isCodebase),
           healthScore: Number(data.healthScore ?? 100),
@@ -1165,6 +1227,70 @@ export const AgentChatView: React.FC = () => {
       {/* Floating composer */}
       <div className="w-full px-4 pb-5 pt-2 sm:px-6 sm:pb-6 shrink-0">
         <div className="max-w-[720px] mx-auto">
+          {activeConvArchive && !pendingArchive && (
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-full border border-border/80 bg-card/90 px-3 py-1.5 text-xs animate-collapse-in">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileArchive className="w-3.5 h-3.5 text-foreground shrink-0" />
+                <span className="font-medium text-foreground truncate">{activeConvArchive.name}</span>
+                <span className="text-[11px] font-mono text-muted-foreground shrink-0">
+                  v{activeConvArchive.revision ?? 1}
+                </span>
+                <span className="hidden sm:inline text-[11px] text-muted-foreground truncate">
+                  {activeConvArchive.extractedCount} files
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setArchiveManagerOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-accent transition-colors cursor-pointer"
+                >
+                  <FolderOpen className="w-3 h-3" />
+                  <span>Manage</span>
+                </button>
+                {activeConvArchive.canUndo && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await fetch(
+                          `/api/zip/${encodeURIComponent(activeConvArchive.archiveId)}/undo`,
+                          { method: 'POST' },
+                        );
+                        const data = await res.json();
+                        if (res.ok && data.ok && activeConversation?.id && data.summary) {
+                          setConversationArchive(activeConversation.id, {
+                            ...activeConvArchive,
+                            extractedCount: Number(data.summary.extractedCount || 0),
+                            revision: Number(data.summary.revision || 1),
+                            changeCount: Number(data.summary.changeCount || 0),
+                            canUndo: Boolean(data.summary.canUndo),
+                            healthScore: Number(data.summary.healthScore ?? 100),
+                          });
+                          setNotice('Reverted last archive change.');
+                        }
+                      } catch {
+                        setNotice('Could not undo archive change.');
+                      }
+                    }}
+                    title="Undo last change"
+                    aria-label="Undo last archive change"
+                    className="w-6 h-6 rounded-full border border-border bg-background flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+                <a
+                  href={`/api/zip/${encodeURIComponent(activeConvArchive.archiveId)}/export?manifest=1`}
+                  download
+                  className="inline-flex items-center gap-1 rounded-full bg-foreground text-background px-2.5 py-1 text-[11px] font-medium hover:opacity-85 transition-opacity"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>ZIP</span>
+                </a>
+              </div>
+            </div>
+          )}
           <div
             data-composer-shell
             onDragOver={(e) => {
@@ -1278,6 +1404,16 @@ export const AgentChatView: React.FC = () => {
           </div>
         </div>
       </div>
+      {activeConvArchive && activeConversation?.id && (
+        <ArchiveManagerDrawer
+          open={archiveManagerOpen}
+          archive={activeConvArchive}
+          onClose={() => setArchiveManagerOpen(false)}
+          onArchiveUpdated={(meta) => setConversationArchive(activeConversation.id, meta)}
+          onAskAboutFile={(p) => handleSubmit(p)}
+          onNotice={setNotice}
+        />
+      )}
     </div>
   );
 };

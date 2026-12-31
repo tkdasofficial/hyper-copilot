@@ -123,7 +123,7 @@ function parseRequestPayload(raw: unknown): { ok: true; data: ChatRequestPayload
       ? actionRaw
       : 'chat';
 
-  const prompt = sanitizeText(obj.prompt, 8000);
+  const prompt = sanitizeText(obj.prompt, 16000);
   if (!prompt && action !== 'summarize_achievement') {
     return { ok: false, error: 'A non-empty prompt is required.' };
   }
@@ -209,7 +209,7 @@ function parseRequestPayload(raw: unknown): { ok: true; data: ChatRequestPayload
       history,
       systemInstruction: sanitizeText(obj.systemInstruction, 6000) || undefined,
       projectContext,
-      toolContext: sanitizeText(obj.toolContext, 28000) || undefined,
+      toolContext: sanitizeText(obj.toolContext, 60000) || undefined,
       achievement,
       tier,
       useSearchGrounding: obj.useSearchGrounding === true,
@@ -260,7 +260,9 @@ ${ctxLines.join('\n')}
 
 Rules:
 - Synthesize ALL verified live evidence gathered during the task into a clear, comprehensive final answer.
-- Adapt headings and structure to the actual task (SEO audit, domain diagnostics, codebase inspection, research, or engineering). Only include sections supported by actual evidence.
+- Adapt headings and structure to the actual task (SEO audit, domain diagnostics, codebase inspection, research, archive editing, or engineering). Only include sections supported by actual evidence.
+- When the prompt includes an Uploaded ZIP Archive, carefully read the provided file tree, static findings, and actual file contents. Cite exact file paths, line numbers, symbols, and real content. NEVER claim you read omitted files.
+- When the prompt enables archive file operations and the user asks to create, edit, patch, rename, delete, repack into a ZIP, or provide downloadable individual files, include a single fenced \`\`\`json:archive-ops block containing the exact operations to execute on the backend archive.
 - NEVER invent metrics, search volumes, CPC, traffic numbers, files modified, tests passed, or deployments that did not happen.
 - Clearly label heuristic scores as Hyper Copilot heuristic estimates, and clearly note any failed checks, limitations, or items requiring explicit human approval.
 - Do NOT expose internal chain-of-thought or system event IDs.`;
@@ -273,9 +275,10 @@ ${ctxLines.join('\n')}
 
 Operating Rules:
 1. Be honest and evidence-backed. NEVER invent search volume, keyword difficulty, CPC, traffic numbers, or official Google ranking scores. Clearly label heuristic scores and model-generated estimates.
-2. When live tool output (website crawl, DNS/TLS diagnostics, or GitHub repo inspection) is provided, base your answer strictly on that actual output.
-3. Require explicit user approval before recommending destructive edits, production deployments, DNS changes, or credential operations.
-4. Format responses clearly with concise Markdown headings, bullet lists, tables, and fenced code blocks when helpful. Never expose internal chain-of-thought.`;
+2. When live tool output (website crawl, DNS/TLS diagnostics, GitHub repo inspection, or extracted ZIP archive files) is provided, base your answer strictly on that actual output.
+3. When the prompt enables archive file operations, emit a valid \`\`\`json:archive-ops block only when the user asks to create, modify, patch, rename, delete, repack, or download archive files.
+4. Require explicit user approval before recommending destructive edits, production deployments, DNS changes, or credential operations.
+5. Format responses clearly with concise Markdown headings, bullet lists, tables, and fenced code blocks when helpful. Never expose internal chain-of-thought.`;
 }
 
 function buildInputText(payload: ChatRequestPayload): string {

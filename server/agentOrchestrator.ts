@@ -11,6 +11,17 @@ import {
 import { crawlWebsite, diagnoseDomain } from './crawler.ts';
 import { inspectPublicGitHubRepo } from './github.ts';
 import { runSandboxCommand } from './sandboxRunner.ts';
+import {
+  buildArchiveContextForAI,
+  deleteArchiveFile,
+  getStoredArchive,
+  patchArchiveFile,
+  readArchiveFile,
+  renameArchiveFile,
+  searchArchiveFiles,
+  undoArchiveChange,
+  writeArchiveFile,
+} from './zipService.ts';
 
 export interface AgentActivityEvent {
   id: string;
@@ -32,6 +43,9 @@ export interface AgentRunResult {
     crawlSummary?: unknown;
     domainDiagnostics?: unknown;
     repoInspection?: unknown;
+    archiveUpdated?: unknown;
+    archiveDownloads?: unknown;
+    archiveChanges?: unknown;
   };
 }
 
@@ -87,6 +101,91 @@ const AGENT_TOOLS = [
   },
 ];
 
+const ZIP_ARCHIVE_TOOLS = [
+  {
+    type: 'function' as const,
+    name: 'zip_read_file',
+    description: 'Read the full text content of a specific file inside the uploaded ZIP archive.',
+    parameters: {
+      type: 'object',
+      properties: { path: { type: 'string', description: 'Relative path inside the archive.' } },
+      required: ['path'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'zip_search',
+    description: 'Search text across all files in the uploaded ZIP archive.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Case-insensitive text to search for.' },
+        pathFilter: { type: 'string', description: 'Optional path substring filter.' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'zip_write_file',
+    description: 'Create or overwrite a text file inside the uploaded ZIP archive.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Relative path inside the archive.' },
+        content: { type: 'string', description: 'Full new file content.' },
+        summary: { type: 'string', description: 'Brief change description.' },
+      },
+      required: ['path', 'content'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'zip_patch_file',
+    description: 'Apply an exact search-and-replace patch inside a file in the uploaded ZIP archive.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Relative path inside the archive.' },
+        search: { type: 'string', description: 'Exact existing snippet to replace.' },
+        replace: { type: 'string', description: 'Replacement text.' },
+        replaceAll: { type: 'boolean', description: 'Replace all occurrences if true.' },
+        summary: { type: 'string', description: 'Brief change description.' },
+      },
+      required: ['path', 'search', 'replace'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'zip_rename_file',
+    description: 'Rename or move a file inside the uploaded ZIP archive.',
+    parameters: {
+      type: 'object',
+      properties: {
+        from: { type: 'string' },
+        to: { type: 'string' },
+      },
+      required: ['from', 'to'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'zip_delete_file',
+    description: 'Delete a file inside the uploaded ZIP archive.',
+    parameters: {
+      type: 'object',
+      properties: { path: { type: 'string' } },
+      required: ['path'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'zip_undo',
+    description: 'Undo the most recent modification to the uploaded ZIP archive.',
+    parameters: { type: 'object', properties: {} },
+  },
+];
+
 export async function runMasterAgent(params: {
   prompt: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
@@ -103,6 +202,7 @@ export async function runMasterAgent(params: {
   location?: { latitude: number; longitude: number };
   ownerId: string;
   projectId: string;
+  archiveId?: string;
 }): Promise<AgentRunResult> {
   if (!isGeminiConfigured()) {
     throw new Error('GEMINI_API_KEY is not configured in Settings > Secrets.');
@@ -136,14 +236,25 @@ Operating Rules:
 3. Require explicit user approval before recommending destructive edits, production deployments, DNS changes, or credential operations.
 4. Format responses clearly with concise Markdown headings, bullet lists, tables, and fenced code blocks when helpful.`;
 
+  const attachedArchive = params.archiveId
+    ? getStoredArchive(params.archiveId, params.ownerId)
+    : null;
+  const archiveSection = attachedArchive
+    ? buildArchiveContextForAI(attachedArchive, params.prompt).context
+    : '';
+
   const historySnippet = (params.history ?? [])
     .slice(-8)
     .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content.slice(0, 1200)}`)
     .join('\n\n');
 
-  const combinedInput = historySnippet
-    ? `Previous conversation context:\n${historySnippet}\n\nCurrent User Request:\n${params.prompt}`
-    : params.prompt;
+  const combinedInput = [
+    historySnippet ? `Previous conversation context:\n${historySnippet}` : '',
+    archiveSection ? `Uploaded Archive Context:\n${archiveSection}` : '',
+    `Current User Request:\n${params.prompt}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
   // NOTE: google_maps cannot be combined with google_search or url_context in the same request.
   const tools: any[] = [];
@@ -159,6 +270,9 @@ Operating Rules:
       tools.push({ type: 'google_search' });
     }
     tools.push(...AGENT_TOOLS);
+    if (attachedArchive) {
+      tools.push(...ZIP_ARCHIVE_TOOLS);
+    }
   }
 
   let usedModel = candidateModels[0];
@@ -286,6 +400,75 @@ Operating Rules:
             detail = `Exit ${execRes.exitCode ?? 'null'} · ${execRes.durationMs}ms`;
             status = execRes.exitCode === 0 ? 'completed' : 'failed';
             output = execRes;
+          } else if (attachedArchive && call.name === 'zip_read_file') {
+            label = `Read ${args.path}`;
+            const file = readArchiveFile(attachedArchive.id, String(args.path), params.ownerId);
+            if (!file) {
+              status = 'failed';
+              detail = 'File not found or blocked';
+              output = { error: detail };
+            } else {
+              detail = `${file.lines} lines · ${file.language}`;
+              output = file;
+            }
+          } else if (attachedArchive && call.name === 'zip_search') {
+            label = `Search "${args.query}"`;
+            const res = searchArchiveFiles(attachedArchive.id, String(args.query), params.ownerId, {
+              pathFilter: args.pathFilter ? String(args.pathFilter) : undefined,
+            });
+            detail = res ? `${res.totalMatches} match(es)` : 'Archive unavailable';
+            output = res || { error: detail };
+          } else if (attachedArchive && call.name === 'zip_write_file') {
+            label = `Write ${args.path}`;
+            const res = writeArchiveFile(
+              attachedArchive.id,
+              String(args.path),
+              String(args.content ?? ''),
+              params.ownerId,
+              args.summary ? String(args.summary) : undefined,
+            );
+            status = res.ok ? 'completed' : 'failed';
+            detail = res.ok ? res.change.summary : res.error;
+            if (res.ok) structuredArtifacts.archiveUpdated = res.summary;
+            output = res;
+          } else if (attachedArchive && call.name === 'zip_patch_file') {
+            label = `Patch ${args.path}`;
+            const res = patchArchiveFile(
+              attachedArchive.id,
+              String(args.path),
+              String(args.search ?? ''),
+              String(args.replace ?? ''),
+              params.ownerId,
+              {
+                replaceAll: Boolean(args.replaceAll),
+                summary: args.summary ? String(args.summary) : undefined,
+              },
+            );
+            status = res.ok ? 'completed' : 'failed';
+            detail = res.ok ? res.change.summary : res.error;
+            if (res.ok) structuredArtifacts.archiveUpdated = res.summary;
+            output = res;
+          } else if (attachedArchive && call.name === 'zip_rename_file') {
+            label = `Rename ${args.from} → ${args.to}`;
+            const res = renameArchiveFile(attachedArchive.id, String(args.from), String(args.to), params.ownerId);
+            status = res.ok ? 'completed' : 'failed';
+            detail = res.ok ? res.change.summary : res.error;
+            if (res.ok) structuredArtifacts.archiveUpdated = res.summary;
+            output = res;
+          } else if (attachedArchive && call.name === 'zip_delete_file') {
+            label = `Delete ${args.path}`;
+            const res = deleteArchiveFile(attachedArchive.id, String(args.path), params.ownerId);
+            status = res.ok ? 'completed' : 'failed';
+            detail = res.ok ? res.change.summary : res.error;
+            if (res.ok) structuredArtifacts.archiveUpdated = res.summary;
+            output = res;
+          } else if (attachedArchive && call.name === 'zip_undo') {
+            label = 'Undo last archive change';
+            const res = undoArchiveChange(attachedArchive.id, params.ownerId);
+            status = res.ok ? 'completed' : 'failed';
+            detail = res.ok ? res.restoredLabel : res.error;
+            if (res.ok) structuredArtifacts.archiveUpdated = res.summary;
+            output = res;
           } else {
             status = 'failed';
             detail = `Unknown tool: ${call.name}`;

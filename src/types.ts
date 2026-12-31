@@ -223,6 +223,43 @@ export type ChatMessageType =
   | 'approval_request'
   | 'final_report';
 
+export interface ArchiveDownloadArtifact {
+  kind: 'zip' | 'file';
+  archiveId: string;
+  filename: string;
+  path?: string;
+  url: string;
+  sizeBytes?: number;
+  revision?: number;
+  label: string;
+}
+
+export interface ArchiveOpResult {
+  op: string;
+  path?: string;
+  from?: string;
+  to?: string;
+  ok: boolean;
+  message: string;
+  linesAdded?: number;
+  linesRemoved?: number;
+}
+
+export interface ActiveZipMeta {
+  archiveId: string;
+  name: string;
+  extractedCount: number;
+  binaryCount?: number;
+  revision?: number;
+  changeCount?: number;
+  canUndo?: boolean;
+  framework: string;
+  isCodebase: boolean;
+  healthScore: number;
+  issueCount: number;
+  excludedSecretsCount: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -241,6 +278,9 @@ export interface ChatMessage {
   };
   attachmentName?: string;
   attachmentSubtitle?: string;
+  archiveId?: string;
+  archiveDownloads?: ArchiveDownloadArtifact[];
+  archiveChanges?: ArchiveOpResult[];
 }
 
 export interface Conversation {
@@ -249,6 +289,7 @@ export interface Conversation {
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
+  archiveMeta?: ActiveZipMeta | null;
 }
 
 export interface JobRecord {
