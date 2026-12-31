@@ -18,6 +18,11 @@ import {
 } from './server/modelRegistry.ts';
 import { runMasterAgent } from './server/agentOrchestrator.ts';
 import {
+  callSupabaseChat,
+  isSupabaseChatConfigured,
+  runSupabaseAgentChat,
+} from './server/supabaseChat.ts';
+import {
   cancelSandboxExecution,
   getPythonBridgeScript,
   runSandboxCommand,
@@ -25,6 +30,7 @@ import {
 } from './server/sandboxRunner.ts';
 import { isSecretFilePath } from './server/seoAudit.ts';
 import { encryptSecret, isVaultConfigured } from './server/vault.ts';
+import { PUBLIC_CONFIG } from './supabase/config/index.ts';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -53,9 +59,16 @@ function rateLimit(maxPerMin = 40) {
 
 // Health & capabilities (never returns secrets)
 app.get('/api/health', (_req, res) => {
+  const localGemini = isGeminiConfigured();
+  const supabaseChat = isSupabaseChatConfigured();
   res.json({
     ok: true,
-    geminiConfigured: isGeminiConfigured(),
+    geminiConfigured: localGemini || supabaseChat,
+    chatBackend: localGemini
+      ? 'server-gemini'
+      : supabaseChat
+        ? 'supabase-edge-function'
+        : 'unconfigured',
     vaultEncryptionConfigured: isVaultConfigured(),
     executionEnvironment: 'isolated-container-sandbox',
     models: {
@@ -138,19 +151,26 @@ app.post('/api/agent/chat', optionalAuth, rateLimit(25), async (req: AuthedReque
     res.status(400).json({ error: 'Invalid agent prompt payload.' });
     return;
   }
-  if (!isGeminiConfigured()) {
+  const hasLocalGemini = isGeminiConfigured();
+  const hasSupabaseChat = isSupabaseChatConfigured();
+  if (!hasLocalGemini && !hasSupabaseChat) {
     res.status(503).json({
-      error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.',
+      error: 'AI chat is not configured on the server.',
     });
     return;
   }
   try {
-    const result = await runMasterAgent({
-      ...parsed.data,
-      tier: parsed.data.tier as ModelTier | undefined,
-      ownerId: req.user?.uid || 'public-preview',
-      projectId: parsed.data.projectId || 'default',
-    });
+    const result = hasLocalGemini
+      ? await runMasterAgent({
+          ...parsed.data,
+          tier: parsed.data.tier as ModelTier | undefined,
+          ownerId: req.user?.uid || 'public-preview',
+          projectId: parsed.data.projectId || 'default',
+        })
+      : await runSupabaseAgentChat({
+          ...parsed.data,
+          tier: parsed.data.tier as ModelTier | undefined,
+        });
     res.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Agent request failed.';
@@ -174,12 +194,13 @@ app.post('/api/research/query', rateLimit(25), async (req, res) => {
     res.status(400).json({ error: 'Invalid research request.' });
     return;
   }
-  if (!isGeminiConfigured()) {
-    res.status(503).json({ error: 'GEMINI_API_KEY is not configured. Check Settings > Secrets.' });
+  const hasLocalGemini = isGeminiConfigured();
+  const hasSupabaseChat = isSupabaseChatConfigured();
+  if (!hasLocalGemini && !hasSupabaseChat) {
+    res.status(503).json({ error: 'AI research backend is not configured.' });
     return;
   }
 
-  const ai = getGeminiClient();
   const { mode, query, targetUrl, location } = parsed.data;
   const targetCtx = targetUrl ? `Target website: ${targetUrl}\n` : '';
 
@@ -230,6 +251,34 @@ app.post('/api/research/query', rateLimit(25), async (req, res) => {
   }
 
   try {
+    if (!hasLocalGemini && hasSupabaseChat) {
+      const researchTier: ModelTier = mode === 'alt_text' ? 'fast' : 'general';
+      const edgeRes = await callSupabaseChat({
+        prompt: cfg.input,
+        systemInstruction: cfg.sys,
+        tier: researchTier,
+        useSearchGrounding: cfg.tool === 'search',
+        useMapsGrounding: cfg.tool === 'maps',
+        location,
+      });
+      res.json({
+        mode,
+        modelUsed: edgeRes.modelUsed,
+        retrievedAt: new Date().toISOString(),
+        metricSource: edgeRes.fallbackNote
+          ? 'Model Estimate (Grounding Quota Fallback)'
+          : cfg.tool === 'maps'
+            ? 'Google Maps Grounding'
+            : cfg.tool === 'search'
+              ? 'Google Search Grounding (Observed Public Web)'
+              : 'Model Estimate',
+        content: edgeRes.reply,
+        sources: edgeRes.sources,
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
     const interaction = await withRetry(() =>
       ai.interactions.create({
         model: cfg.model,
@@ -384,7 +433,7 @@ app.post('/api/vault/encrypt', requireAuth, (req: AuthedRequest, res) => {
 // Complete ZIP export (strictly excludes .env, private keys, and secrets)
 app.post('/api/export/zip', async (req, res) => {
   const schema = z.object({
-    projectName: z.string().min(1).max(120).default('crawl-agent-export'),
+    projectName: z.string().min(1).max(120).default('hyper-copilot-export'),
     files: z.array(z.object({ path: z.string().min(1).max(300), content: z.string().max(400_000) })).max(300),
     reportMarkdown: z.string().max(200_000).optional(),
   });
@@ -433,7 +482,7 @@ app.post('/api/export/zip', async (req, res) => {
 
 // Mount Vite in dev or serve built dist/ in production
 async function startServer() {
-  const port = Number(process.env.PORT || 3000);
+  const port = Number(process.env.PORT || PUBLIC_CONFIG.DEFAULT_PORT);
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist/index.html'));
 
   if (!isProd) {
@@ -451,7 +500,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Crawl Agent server running on http://localhost:${port}`);
+    console.log(`Hyper Copilot server running on http://localhost:${port}`);
   });
 }
 

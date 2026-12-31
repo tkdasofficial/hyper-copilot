@@ -304,7 +304,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             {
               uid: u.uid,
               email: u.email || 'user@example.com',
-              displayName: u.displayName || 'Crawl Agent User',
+              displayName: u.displayName || 'Hyper Copilot User',
               photoURL: u.photoURL || '',
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),

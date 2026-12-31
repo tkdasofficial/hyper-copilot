@@ -101,7 +101,7 @@ export const DashboardView: React.FC = () => {
             Website Health Overview
           </h2>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            Heuristic Crawl Agent scores · Not official Google ranking scores
+            Heuristic Hyper Copilot scores · Not official Google ranking scores
           </span>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3">

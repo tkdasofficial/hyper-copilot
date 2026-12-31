@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import type { Request, Response, NextFunction } from 'express';
+import { PUBLIC_CONFIG } from '../supabase/config/index.ts';
 
 const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
 let projectId = process.env.FIREBASE_PROJECT_ID || '';
@@ -13,6 +14,10 @@ if (!projectId && fs.existsSync(configPath)) {
   } catch {
     projectId = '';
   }
+}
+
+if (!projectId) {
+  projectId = PUBLIC_CONFIG.FIREBASE_PROJECT_ID;
 }
 
 const JWKS = createRemoteJWKSet(

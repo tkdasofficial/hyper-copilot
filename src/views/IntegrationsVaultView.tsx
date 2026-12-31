@@ -25,7 +25,7 @@ const INTEGRATIONS = [
   {
     name: 'Google Search Console',
     status: 'Optional adapter',
-    desc: 'Connect property metrics when authorized. Without it, Crawl Agent clearly labels public SERP observations separately.',
+    desc: 'Connect property metrics when authorized. Without it, Hyper Copilot clearly labels public SERP observations separately.',
     optional: true,
   },
   {
@@ -165,7 +165,7 @@ export const SecretVaultView: React.FC = () => {
           <div className="space-y-1">
             <div className="font-semibold">Persistent encryption is safely paused</div>
             <p>
-              Set <span className="font-mono">SECRET_VAULT_KEY</span> (16+ characters) in server environment secrets to enable AES-256-GCM persistence. Crawl Agent refuses to store plaintext credentials.
+              Set <span className="font-mono">SECRET_VAULT_KEY</span> (16+ characters) in server environment secrets to enable AES-256-GCM persistence. Hyper Copilot refuses to store plaintext credentials.
             </p>
           </div>
         </div>

@@ -87,7 +87,7 @@ export const TerminalView: React.FC = () => {
           `[${l.startedAt}] $ ${l.command} (exit ${l.exitCode ?? 'null'}, ${l.durationMs}ms)\n${l.stdout}${l.stderr ? `\nSTDERR:\n${l.stderr}` : ''}\n---`,
       )
       .join('\n');
-    downloadTextFile('crawl-agent-terminal-logs.txt', content || 'No logs recorded.');
+    downloadTextFile('hyper-copilot-terminal-logs.txt', content || 'No logs recorded.');
   };
 
   return (

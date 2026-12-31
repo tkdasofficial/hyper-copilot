@@ -20,18 +20,20 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#090b0e] p-6">
-          <div className="max-w-md w-full rounded-xl border border-slate-200 dark:border-[#222936] bg-white dark:bg-[#10141a] p-6 space-y-4">
-            <div className="flex items-center gap-3 text-red-600 dark:text-red-400">
-              <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h2 className="font-display font-semibold text-base text-slate-900 dark:text-slate-100">
+        <div className="min-h-screen flex items-center justify-center bg-background p-6 animate-fade-in">
+          <div className="max-w-md w-full rounded-[28px] border border-border bg-card p-6 space-y-4 shadow-xl animate-modal-in">
+            <div className="flex items-center gap-3 text-destructive">
+              <div className="w-9 h-9 rounded-full bg-destructive/10 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+              </div>
+              <h2 className="font-display font-semibold text-base text-foreground">
                 Workspace encountered an error
               </h2>
             </div>
-            <p className="text-sm text-slate-600 dark:text-slate-400 break-words">{this.state.message}</p>
+            <p className="text-sm text-muted-foreground break-words">{this.state.message}</p>
             <button
               onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-full bg-foreground text-background px-5 py-2.5 text-sm font-medium hover:opacity-90 transition-opacity cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
               Reload workspace

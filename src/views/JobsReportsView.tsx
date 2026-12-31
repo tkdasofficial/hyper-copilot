@@ -133,14 +133,14 @@ export const ReportsView: React.FC = () => {
           Export PDF / Print
         </button>
         <button
-          onClick={() => downloadTextFile('crawl-agent-report.md', markdown, 'text/markdown;charset=utf-8')}
+          onClick={() => downloadTextFile('hyper-copilot-report.md', markdown, 'text/markdown;charset=utf-8')}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a3342] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
           Markdown (.md)
         </button>
         <button
-          onClick={() => downloadTextFile('crawl-agent-report.txt', markdown)}
+          onClick={() => downloadTextFile('hyper-copilot-report.txt', markdown)}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a3342] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
@@ -149,7 +149,7 @@ export const ReportsView: React.FC = () => {
         <button
           onClick={() =>
             downloadTextFile(
-              'crawl-agent-report.json',
+              'hyper-copilot-report.json',
               JSON.stringify({ project: activeProject, audit, exportedAt: new Date().toISOString() }, null, 2),
               'application/json',
             )
@@ -160,7 +160,7 @@ export const ReportsView: React.FC = () => {
           JSON (.json)
         </button>
         <button
-          onClick={() => downloadTextFile('crawl-agent-issues.csv', buildIssuesCsv(audit?.issues ?? []), 'text/csv')}
+          onClick={() => downloadTextFile('hyper-copilot-issues.csv', buildIssuesCsv(audit?.issues ?? []), 'text/csv')}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#2a3342] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />

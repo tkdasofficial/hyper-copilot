@@ -31,7 +31,7 @@ export const MonitoringView: React.FC = () => {
           Monitoring
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Track Crawl Agent heuristic health scores and issue counts across repeated live audits.
+          Track Hyper Copilot heuristic health scores and issue counts across repeated live audits.
         </p>
       </div>
 
@@ -185,7 +185,7 @@ export const SettingsView: React.FC = () => {
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
             Progressive Web App
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">Install Crawl Agent as a standalone desktop or mobile app.</p>
+          <p className="text-xs text-slate-500 mt-0.5">Install Hyper Copilot as a standalone desktop or mobile app.</p>
         </div>
         <PWAInstallButton />
       </section>

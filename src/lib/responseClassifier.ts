@@ -1,5 +1,5 @@
 /**
- * Pure response-format detection and parsing helpers for Crawl Agent chat messages.
+ * Pure response-format detection and parsing helpers for Hyper Copilot chat messages.
  * Ensures normal conversational answers, explanations, and checklists render as
  * clean flowing prose rather than being trapped inside a generic "Task" box,
  * while genuine structured artifacts (tables, HTML/SVG, JSON, CSV, deliverables)

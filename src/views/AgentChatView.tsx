@@ -111,7 +111,7 @@ const markdownComponents: Components = {
     const isBlock = Boolean(className?.startsWith('language-')) || String(children).includes('\n');
     if (isBlock) return <FormatPreviewCard className={className}>{children}</FormatPreviewCard>;
     return (
-      <code className="bg-accent px-1.5 py-0.5 rounded-md text-[13px] font-mono text-foreground" {...props}>
+      <code className="bg-accent px-2 py-0.5 rounded-full text-[13px] font-mono text-foreground" {...props}>
         {children}
       </code>
     );
@@ -131,7 +131,7 @@ const markdownComponents: Components = {
     );
   },
   table: ({ children }) => (
-    <div className="overflow-x-auto my-3 rounded-lg border border-border">
+    <div className="overflow-x-auto my-3 rounded-[20px] border border-border">
       <table className="w-full border-collapse text-left text-xs">{children}</table>
     </div>
   ),
@@ -151,7 +151,7 @@ const markdownComponents: Components = {
   ol: ({ children }) => <ol className="list-decimal pl-5 space-y-1 my-2 text-foreground/95">{children}</ol>,
   li: ({ children }) => <li className="leading-[1.65]">{children}</li>,
   blockquote: ({ children }) => (
-    <blockquote className="border-l-2 border-foreground/20 pl-3.5 py-0.5 my-2.5 italic text-muted-foreground bg-accent/40 rounded-r-lg pr-3">
+    <blockquote className="rounded-[20px] border border-border/80 px-4 py-2.5 my-2.5 italic text-muted-foreground bg-accent/45">
       {children}
     </blockquote>
   ),
@@ -227,17 +227,17 @@ const DeliverableActions: React.FC<{ content: string; label: string }> = ({ cont
           setCopied(true);
           setTimeout(() => setCopied(false), 1800);
         }}
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-muted-foreground hover:text-foreground bg-accent/80 hover:bg-accent border border-border transition-colors cursor-pointer"
+        className="flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium text-muted-foreground hover:text-foreground bg-accent/80 hover:bg-accent border border-border transition-colors cursor-pointer"
       >
         {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
         <span>{copied ? 'Copied' : 'Copy'}</span>
       </button>
       <button
         type="button"
-        onClick={() => downloadTextFile(`crawl-agent-${slug}.md`, content, 'text/markdown;charset=utf-8')}
+        onClick={() => downloadTextFile(`hyper-copilot-${slug}.md`, content, 'text/markdown;charset=utf-8')}
         title={`Download ${label} (.md)`}
         aria-label={`Download ${label}`}
-        className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent border border-border transition-colors cursor-pointer"
+        className="w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent border border-border transition-colors cursor-pointer"
       >
         <Download className="w-3 h-3" />
       </button>
@@ -250,11 +250,11 @@ const ToolEventsList: React.FC<{ events: AgentActivityEvent[] }> = ({ events }) 
   const [open, setOpen] = useState(false);
   if (!events.length) return null;
   return (
-    <div className="rounded-xl border border-border bg-card overflow-hidden">
+    <div className="rounded-[22px] border border-border bg-card overflow-hidden animate-card-enter">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between px-3.5 py-2 text-xs text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-colors cursor-pointer"
+        className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-colors cursor-pointer"
       >
         <span className="font-medium">
           {events.length} {events.length === 1 ? 'tool step' : 'tool steps'} executed
@@ -262,9 +262,9 @@ const ToolEventsList: React.FC<{ events: AgentActivityEvent[] }> = ({ events }) 
         {open ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
       </button>
       {open && (
-        <div className="divide-y divide-border border-t border-border">
+        <div className="divide-y divide-border border-t border-border animate-collapse-in">
           {events.map((evt) => (
-            <div key={evt.id} className="px-3.5 py-2 text-xs flex items-center justify-between gap-3">
+            <div key={evt.id} className="px-4 py-2.5 text-xs flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="font-medium text-foreground truncate">{evt.label}</div>
                 <div className="text-[11px] text-muted-foreground truncate">
@@ -350,12 +350,12 @@ const MessageItem: React.FC<{
   return (
     <div
       className={`px-3 sm:px-5 w-full max-w-3xl mx-auto ${isUser ? 'py-1.5' : 'py-3'} ${
-        isNew ? 'animate-fade-in' : ''
+        isNew ? (isUser ? 'animate-msg-user' : 'animate-msg-assistant') : 'animate-fade-in'
       }`}
     >
       {isUser ? (
         <div className="flex justify-end">
-          <div className={`rounded-2xl rounded-br-sm bg-muted text-foreground ${sizeClass}`}>
+          <div className={`rounded-[24px] bg-muted text-foreground ${sizeClass}`}>
             {message.attachmentName && (
               <div className="mb-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <Paperclip className="w-3 h-3" />
@@ -378,8 +378,8 @@ const MessageItem: React.FC<{
               const segDone = charCounts[i] >= seg.content.length;
               const docLabel = seg.label || 'Document';
               return (
-                <div key={i} className="rounded-xl border border-border bg-card overflow-hidden w-full">
-                  <div className="flex items-center justify-between px-4 py-2 bg-muted/50 border-b border-border">
+                <div key={i} className="rounded-[24px] border border-border bg-card overflow-hidden w-full animate-card-enter">
+                  <div className="flex items-center justify-between px-4 py-2.5 bg-muted/50 border-b border-border">
                     <div className="flex items-center gap-2">
                       <FileText className="w-3.5 h-3.5 text-muted-foreground" />
                       <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
@@ -433,13 +433,13 @@ const MessageItem: React.FC<{
           )}
 
           {message.content && allDone && (
-            <div className="flex items-center gap-0.5 pt-0.5">
+            <div className="flex items-center gap-1 pt-0.5 animate-fade-in">
               <button
                 type="button"
                 onClick={handleSpeak}
                 title={speaking ? 'Stop reading' : 'Listen'}
                 aria-label={speaking ? 'Stop reading' : 'Listen'}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                   speaking ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-accent'
                 }`}
               >
@@ -450,7 +450,7 @@ const MessageItem: React.FC<{
                 onClick={handleCopy}
                 title="Copy response"
                 aria-label="Copy response"
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                   copied ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-accent'
                 }`}
               >
@@ -464,7 +464,7 @@ const MessageItem: React.FC<{
                 }}
                 title="Good response"
                 aria-label="Good response"
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                   feedback === 'up'
                     ? 'bg-accent text-foreground'
                     : 'text-muted-foreground hover:text-foreground hover:bg-accent'
@@ -480,7 +480,7 @@ const MessageItem: React.FC<{
                 }}
                 title="Needs improvement"
                 aria-label="Needs improvement"
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                   feedback === 'down'
                     ? 'bg-accent text-foreground'
                     : 'text-muted-foreground hover:text-foreground hover:bg-accent'
@@ -497,7 +497,7 @@ const MessageItem: React.FC<{
                 disabled={reported}
                 title="Flag response"
                 aria-label="Flag response"
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 ${
                   reported ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-accent'
                 }`}
               >
@@ -822,7 +822,7 @@ export const AgentChatView: React.FC = () => {
 
       {/* Transient non-blocking notice */}
       {notice && (
-        <div className="mx-auto mb-1.5 px-3 py-1 rounded-full border border-border bg-popover text-popover-foreground text-xs shadow-sm animate-fade-in">
+        <div className="mx-auto mb-1.5 px-4 py-1.5 rounded-full border border-border bg-popover text-popover-foreground text-xs shadow-md animate-collapse-in">
           {notice}
         </div>
       )}
@@ -832,18 +832,18 @@ export const AgentChatView: React.FC = () => {
         <div className="max-w-[720px] mx-auto">
           <div
             data-composer-shell
-            className="border border-border bg-card rounded-[22px] transition-colors duration-150 focus-within:border-foreground/25 overflow-hidden"
+            className="border border-border bg-card rounded-[28px] transition-all duration-200 focus-within:border-foreground/30 focus-within:shadow-sm overflow-hidden"
           >
             {attachment && (
-              <div className="px-4 pt-3">
-                <div className="inline-flex items-center gap-2 rounded-lg border border-border bg-accent px-2.5 py-1 text-[12px] text-foreground">
+              <div className="px-4 pt-3 animate-collapse-in">
+                <div className="inline-flex items-center gap-2 rounded-full border border-border bg-accent pl-3 pr-1.5 py-1 text-[12px] text-foreground">
                   <Paperclip className="w-3 h-3 text-muted-foreground" />
                   <span className="truncate max-w-[200px]">{attachment.name}</span>
                   <button
                     type="button"
                     onClick={() => setAttachment(null)}
                     aria-label="Remove attachment"
-                    className="text-muted-foreground hover:text-foreground cursor-pointer"
+                    className="w-5 h-5 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background/60 cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -866,7 +866,7 @@ export const AgentChatView: React.FC = () => {
                 }}
                 onKeyDown={handleKeyDown}
                 rows={1}
-                aria-label="Ask Crawl Agent"
+                aria-label="Ask Hyper Copilot"
                 className="w-full bg-transparent text-foreground text-[15px] leading-[1.5] resize-none outline-none min-h-[48px] max-h-[200px] pt-3.5 pb-2 px-4"
               />
             </div>

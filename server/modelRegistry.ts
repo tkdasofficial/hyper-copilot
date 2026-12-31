@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { PUBLIC_CONFIG } from '../supabase/config/index.ts';
 
 export type ModelTier = 'fast' | 'general' | 'deep';
 
@@ -14,7 +15,7 @@ export interface ModelSpec {
 export const MODEL_REGISTRY: Record<ModelTier, ModelSpec> = {
   fast: {
     tier: 'fast',
-    id: process.env.GEMINI_MODEL_FAST || 'gemini-3.5-flash-lite',
+    id: process.env.GEMINI_MODEL_FAST || PUBLIC_CONFIG.GEMINI_MODEL_FAST,
     label: 'Fast (Economical)',
     description: 'Low-latency model for quick extraction, alt-text suggestions, and summaries.',
     thinkingLevel: 'minimal',
@@ -22,17 +23,18 @@ export const MODEL_REGISTRY: Record<ModelTier, ModelSpec> = {
   },
   general: {
     tier: 'general',
-    id: process.env.GEMINI_MODEL_GENERAL || 'gemini-helium',
+    id: process.env.GEMINI_MODEL_GENERAL || PUBLIC_CONFIG.GEMINI_MODEL_GENERAL,
     label: 'General + Grounding',
-    description: 'Balanced reasoning with Google Search and Google Maps grounding plus tool calling.',
+    description: 'Strongest free-tier model with balanced reasoning, fast replies, and grounding support.',
+    thinkingLevel: 'low',
     supportsGrounding: true,
   },
   deep: {
     tier: 'deep',
-    id: process.env.GEMINI_MODEL_DEEP || 'gemini-helium',
+    id: process.env.GEMINI_MODEL_DEEP || PUBLIC_CONFIG.GEMINI_MODEL_DEEP,
     label: 'Deep Analysis',
-    description: 'High-depth reasoning for technical audits, root-cause diagnosis, and architecture planning.',
-    thinkingLevel: 'high',
+    description: 'Balanced deeper reasoning for technical audits, root-cause diagnosis, and architecture planning.',
+    thinkingLevel: 'medium',
     supportsGrounding: true,
   },
 };

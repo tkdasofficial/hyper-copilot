@@ -1,6 +1,6 @@
 /**
  * Pure helper that collects every generated artifact across conversations and
- * live Crawl Agent tool runs so users can browse, preview, copy, and download
+ * live Hyper Copilot tool runs so users can browse, preview, copy, and download
  * all outputs from the single "Artifacts" view.
  */
 

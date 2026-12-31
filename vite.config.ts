@@ -19,8 +19,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Crawl Agent — Autonomous Website Intelligence',
-          short_name: 'Crawl Agent',
+          name: 'Hyper Copilot — Autonomous Website Intelligence',
+          short_name: 'Hyper Copilot',
           description: 'Autonomous website intelligence, technical SEO research, and full-stack engineering workspace.',
           theme_color: '#0b0c0e',
           background_color: '#0b0c0e',

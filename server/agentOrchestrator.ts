@@ -121,11 +121,11 @@ export async function runMasterAgent(params: {
     params.projectContext?.repoUrl ? `Linked Repository: ${params.projectContext.repoUrl}` : '',
     `Autonomy Level: Level ${params.projectContext?.autonomyLevel ?? 2} (1=Research, 2=Recommend, 3=Prepare Changes, 4=Apply & Test, 5=Authorized Deploy)`,
     params.projectContext?.lastHealthScore != null
-      ? `Latest Crawl Agent Heuristic Health Score: ${params.projectContext.lastHealthScore}/100`
+      ? `Latest Hyper Copilot Heuristic Health Score: ${params.projectContext.lastHealthScore}/100`
       : '',
   ].filter(Boolean);
 
-  const systemInstruction = `You are Crawl Agent, a senior autonomous website intelligence, SEO research, and full-stack engineering agent.
+  const systemInstruction = `You are Hyper Copilot, a senior autonomous website intelligence, SEO research, and full-stack engineering agent.
 
 Context:
 ${ctxLines.join('\n')}
@@ -197,7 +197,7 @@ Operating Rules:
         try {
           interaction = await ai.interactions.create(buildPayload(modelId, AGENT_TOOLS) as any);
           groundingFallbackNote =
-            'Note: Live Google Search/Maps grounding is currently unavailable due to API quota limits. This response uses Crawl Agent’s model and live crawling/inspection tools instead.';
+            'Note: Live Google Search/Maps grounding is currently unavailable due to API quota limits. This response uses Hyper Copilot’s model and live crawling/inspection tools instead.';
           break;
         } catch (fallbackErr) {
           lastErr = fallbackErr;

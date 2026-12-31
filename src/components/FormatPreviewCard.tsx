@@ -11,7 +11,7 @@ import { downloadTextFile } from '../lib/utils';
 type ViewMode = 'code' | 'preview' | 'table';
 
 /**
- * Format-native fenced block renderer for Crawl Agent chat messages.
+ * Format-native fenced block renderer for Hyper Copilot chat messages.
  * Automatically surfaces safe live previews for HTML/SVG, structured table/pretty
  * views for JSON & CSV/TSV, plus one-click Copy and Download actions.
  */
@@ -32,8 +32,6 @@ export const FormatPreviewCard: React.FC<{
     [fence.format, rawCode],
   );
 
-  // Pick the most natural default view per detected format:
-  // CSV -> Table, SVG -> Visual Preview, HTML -> Code (with Preview toggle), JSON -> Code (with Table toggle if array of objects).
   const initialMode: ViewMode =
     fence.format === 'csv' && csvTable
       ? 'table'
@@ -55,7 +53,7 @@ export const FormatPreviewCard: React.FC<{
   };
 
   const handleDownload = () => {
-    const filename = `crawl-agent-output.${fence.extension}`;
+    const filename = `hyper-copilot-output.${fence.extension}`;
     const payload = fence.format === 'json' && jsonInfo?.valid ? jsonInfo.formatted : rawCode;
     downloadTextFile(filename, payload, 'text/plain;charset=utf-8');
   };
@@ -79,9 +77,9 @@ export const FormatPreviewCard: React.FC<{
   const tableRows = csvTable?.rows || jsonInfo?.tableRows || [];
 
   return (
-    <div className="my-3 rounded-xl border border-border bg-card overflow-hidden">
-      {/* Compact toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-muted/60 border-b border-border">
+    <div className="my-3 rounded-[24px] border border-border bg-card overflow-hidden animate-card-enter">
+      {/* Compact capsule toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-muted/60 border-b border-border">
         <div className="flex items-center gap-2 min-w-0">
           <FileCode className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
           <span className="text-[11px] font-mono font-medium text-muted-foreground uppercase tracking-wider">
@@ -89,7 +87,7 @@ export const FormatPreviewCard: React.FC<{
           </span>
           {fence.format === 'json' && jsonInfo && (
             <span
-              className={`text-[10px] font-medium ${
+              className={`text-[10.5px] font-medium ${
                 jsonInfo.valid ? 'text-muted-foreground' : 'text-destructive'
               }`}
             >
@@ -100,13 +98,13 @@ export const FormatPreviewCard: React.FC<{
 
         <div className="flex items-center gap-1">
           {(canPreviewHtmlOrSvg || canShowTable) && (
-            <div className="inline-flex items-center rounded-lg border border-border bg-background p-0.5 mr-1">
+            <div className="inline-flex items-center rounded-full border border-border bg-background p-0.5 mr-1">
               <button
                 type="button"
                 onClick={() => setMode('code')}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
                   mode === 'code'
-                    ? 'bg-accent text-foreground'
+                    ? 'bg-accent text-foreground animate-tab-pop'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
@@ -117,9 +115,9 @@ export const FormatPreviewCard: React.FC<{
                 <button
                   type="button"
                   onClick={() => setMode('preview')}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
                     mode === 'preview'
-                      ? 'bg-accent text-foreground'
+                      ? 'bg-accent text-foreground animate-tab-pop'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
@@ -131,9 +129,9 @@ export const FormatPreviewCard: React.FC<{
                 <button
                   type="button"
                   onClick={() => setMode('table')}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
                     mode === 'table'
-                      ? 'bg-accent text-foreground'
+                      ? 'bg-accent text-foreground animate-tab-pop'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
@@ -149,7 +147,7 @@ export const FormatPreviewCard: React.FC<{
             onClick={handleCopy}
             title="Copy code"
             aria-label="Copy code"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
           >
             {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
             <span>{copied ? 'Copied' : 'Copy'}</span>
@@ -159,7 +157,7 @@ export const FormatPreviewCard: React.FC<{
             onClick={handleDownload}
             title={`Download .${fence.extension}`}
             aria-label={`Download .${fence.extension}`}
-            className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
           </button>
@@ -167,48 +165,50 @@ export const FormatPreviewCard: React.FC<{
       </div>
 
       {/* Body based on active mode */}
-      {mode === 'preview' && canPreviewHtmlOrSvg ? (
-        <div className="bg-white">
-          <iframe
-            title={`${displayLabel} preview`}
-            sandbox=""
-            srcDoc={buildSafePreviewDocument(rawCode, fence.format as 'html' | 'svg')}
-            className="w-full h-[280px] border-0 bg-white block"
-          />
-        </div>
-      ) : mode === 'table' && tableHeaders.length > 0 ? (
-        <div className="overflow-x-auto max-h-[360px]">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr className="bg-muted/40 border-b border-border">
-                {tableHeaders.map((h) => (
-                  <th
-                    key={h}
-                    className="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap"
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/60">
-              {tableRows.map((row, rIdx) => (
-                <tr key={rIdx} className="hover:bg-accent/30 transition-colors">
-                  {tableHeaders.map((_, cIdx) => (
-                    <td key={cIdx} className="px-3.5 py-2.5 text-foreground/90 leading-relaxed align-top">
-                      {row[cIdx] ?? '—'}
-                    </td>
+      <div key={mode} className="animate-fade-in">
+        {mode === 'preview' && canPreviewHtmlOrSvg ? (
+          <div className="bg-white">
+            <iframe
+              title={`${displayLabel} preview`}
+              sandbox=""
+              srcDoc={buildSafePreviewDocument(rawCode, fence.format as 'html' | 'svg')}
+              className="w-full h-[280px] border-0 bg-white block"
+            />
+          </div>
+        ) : mode === 'table' && tableHeaders.length > 0 ? (
+          <div className="overflow-x-auto max-h-[360px]">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="bg-muted/40 border-b border-border">
+                  {tableHeaders.map((h) => (
+                    <th
+                      key={h}
+                      className="px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap"
+                    >
+                      {h}
+                    </th>
                   ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <pre className="p-3.5 overflow-x-auto text-[13px] font-mono leading-relaxed text-foreground">
-          <code>{fence.format === 'json' && jsonInfo?.valid ? jsonInfo.formatted : rawCode}</code>
-        </pre>
-      )}
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {tableRows.map((row, rIdx) => (
+                  <tr key={rIdx} className="hover:bg-accent/30 transition-colors">
+                    {tableHeaders.map((_, cIdx) => (
+                      <td key={cIdx} className="px-4 py-2.5 text-foreground/90 leading-relaxed align-top">
+                        {row[cIdx] ?? '—'}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <pre className="p-4 overflow-x-auto text-[13px] font-mono leading-relaxed text-foreground">
+            <code>{fence.format === 'json' && jsonInfo?.valid ? jsonInfo.formatted : rawCode}</code>
+          </pre>
+        )}
+      </div>
     </div>
   );
 };

@@ -1,5 +1,5 @@
 {
-  "name": "Crawl Agent",
+  "name": "Hyper Copilot",
   "description": "Autonomous website intelligence, technical SEO research, and full-stack engineering workspace.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

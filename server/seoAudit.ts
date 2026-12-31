@@ -931,7 +931,7 @@ export function runSeoAudit(
       security,
       indexability,
       formulaNote:
-        'Crawl Agent heuristic scores (NOT official Google ranking scores). Each sub-score starts at 100 and deducts normalized issue penalties divided by sqrt(pagesAnalyzed).',
+        'Hyper Copilot heuristic scores (NOT official Google ranking scores). Each sub-score starts at 100 and deducts normalized issue penalties divided by sqrt(pagesAnalyzed).',
       weights: {
         Technical: '25%',
         'On-Page': '22%',

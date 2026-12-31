@@ -12,7 +12,7 @@ import {
   type RobotsRules,
 } from './seoAudit.ts';
 
-const USER_AGENT = 'CrawlAgentBot/1.0 (+https://crawl-agent.local; SEO audit crawler)';
+const USER_AGENT = 'HyperCopilotBot/1.0 (+https://hyper-copilot.local; SEO audit crawler)';
 
 async function fetchWithTimeout(url: string, timeoutMs = 10000): Promise<Response> {
   const controller = new AbortController();

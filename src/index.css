@@ -140,7 +140,7 @@
 @keyframes fade-up {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -154,6 +154,128 @@
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes header-swap {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-100% + 8px)) scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-100%) scale(1);
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes msg-in-user {
+  from {
+    opacity: 0;
+    transform: translateY(10px) translateX(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) translateX(0) scale(1);
+  }
+}
+
+@keyframes msg-in-assistant {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes collapse-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tap-ripple-expand {
+  0% {
+    opacity: 0.42;
+    transform: translate(-50%, -50%) scale(0.2);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes tab-pop {
+  0% {
+    transform: scale(0.93);
+  }
+  60% {
+    transform: scale(1.02);
+  }
+  100% {
+    transform: scale(1);
   }
 }
 
@@ -185,11 +307,53 @@
 }
 
 .animate-fade-up {
-  animation: fade-up 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: fade-up 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-fade-in {
-  animation: fade-in 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: fade-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-page-enter {
+  animation: page-enter 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-header-swap {
+  animation: header-swap 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-pop-in {
+  animation: pop-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top right;
+}
+
+.animate-pop-up {
+  animation: pop-up 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: bottom left;
+}
+
+.animate-modal-in {
+  animation: modal-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-card-enter {
+  animation: card-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-msg-user {
+  animation: msg-in-user 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-msg-assistant {
+  animation: msg-in-assistant 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-collapse-in {
+  animation: collapse-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tab-pop {
+  animation: tab-pop 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-spin-slow {
@@ -209,13 +373,59 @@
   animation-play-state: paused;
 }
 
+/* Global Circle Design Identity & tactile tap feedback */
+button,
+[role="button"],
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:not(:disabled),
+[role="button"] {
+  transition-property: transform, background-color, border-color, color, opacity, box-shadow;
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button:not(:disabled):active,
+[role="button"]:active {
+  transform: scale(0.94);
+}
+
+/* Global viewport tap ripple circle */
+.tap-ripple-dot {
+  position: fixed;
+  width: 64px;
+  height: 64px;
+  border-radius: 9999px;
+  pointer-events: none;
+  z-index: 10050;
+  background: radial-gradient(circle, hsl(var(--foreground) / 0.2) 0%, hsl(var(--foreground) / 0.08) 55%, transparent 72%);
+  animation: tap-ripple-expand 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-spin-slow,
   .animate-marquee-left,
   .animate-marquee-right,
   .animate-fade-up,
-  .animate-fade-in {
-    animation: none;
+  .animate-fade-in,
+  .animate-page-enter,
+  .animate-header-swap,
+  .animate-pop-in,
+  .animate-pop-up,
+  .animate-modal-in,
+  .animate-card-enter,
+  .animate-msg-user,
+  .animate-msg-assistant,
+  .animate-collapse-in,
+  .animate-tab-pop,
+  .tap-ripple-dot {
+    animation: none !important;
+  }
+  button:not(:disabled):active,
+  [role="button"]:active {
+    transform: none !important;
   }
 }
 

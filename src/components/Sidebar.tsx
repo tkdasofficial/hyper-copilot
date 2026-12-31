@@ -88,7 +88,7 @@ export const Sidebar: React.FC<{
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[272px] lg:w-[248px] flex-col bg-sidebar border-r border-sidebar-border transition-transform duration-200 ease-out lg:static lg:translate-x-0 shrink-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-[276px] lg:w-[252px] flex-col bg-sidebar border-r border-sidebar-border transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:static lg:translate-x-0 shrink-0 ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -97,29 +97,29 @@ export const Sidebar: React.FC<{
           <button
             type="button"
             onClick={handleNewChat}
-            className="flex items-center gap-2.5 text-left cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-2.5 text-left cursor-pointer whitespace-nowrap rounded-full pr-2.5 py-1 hover:bg-sidebar-accent/70 transition-colors"
           >
             <BrandIcon className="w-7 h-7 rounded-full border border-border/80 shrink-0" imgClassName="p-[8%]" />
             <span className="font-display font-semibold tracking-[-0.015em] text-foreground text-[14.5px]">
-              Crawl Agent
+              Hyper Copilot
             </span>
           </button>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close navigation menu"
-            className="p-1.5 -mr-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-colors lg:hidden cursor-pointer"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-colors lg:hidden cursor-pointer"
           >
             <X className="w-[18px] h-[18px]" />
           </button>
         </div>
 
         {/* Primary drawer navigation */}
-        <div className="px-2.5 pt-1 pb-2 space-y-0.5">
+        <div className="px-2.5 pt-1 pb-2 space-y-1">
           <button
             type="button"
             onClick={handleNewChat}
-            className="w-full h-9 flex items-center gap-2.5 px-2.5 rounded-lg text-[13.5px] font-medium text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground transition-colors cursor-pointer"
+            className="w-full h-10 flex items-center gap-2.5 px-3.5 rounded-full text-[13.5px] font-medium text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground transition-colors cursor-pointer"
           >
             <PenSquare className="w-4 h-4 shrink-0" />
             <span>New chat</span>
@@ -131,28 +131,44 @@ export const Sidebar: React.FC<{
               setSearchOpen((v) => !v);
               setSearchQuery('');
             }}
-            className="w-full h-9 flex items-center gap-2.5 px-2.5 rounded-lg text-[13.5px] font-medium text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground transition-colors cursor-pointer"
+            className={`w-full h-10 flex items-center gap-2.5 px-3.5 rounded-full text-[13.5px] font-medium transition-colors cursor-pointer ${
+              searchOpen
+                ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+            }`}
           >
             <Search className="w-4 h-4 shrink-0" />
             <span>Search</span>
           </button>
           {searchOpen && (
-            <div className="px-0.5 py-1">
-              <input
-                autoFocus
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search chats"
-                aria-label="Search chats"
-                className="w-full h-8 px-2.5 rounded-lg text-[13px] bg-sidebar-accent/70 text-foreground placeholder:text-muted-foreground outline-none border border-sidebar-border focus:border-ring/50 transition-colors"
-              />
+            <div className="px-0.5 py-1 animate-collapse-in">
+              <div className="relative">
+                <input
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search chats"
+                  aria-label="Search chats"
+                  className="w-full h-9 pl-3.5 pr-8 rounded-full text-[13px] bg-sidebar-accent/75 text-foreground placeholder:text-muted-foreground outline-none border border-sidebar-border focus:border-ring/50 transition-colors"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background/60 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
           <button
             type="button"
             onClick={handleOpenArtifacts}
-            className={`w-full h-9 flex items-center gap-2.5 px-2.5 rounded-lg text-[13.5px] font-medium transition-colors cursor-pointer ${
+            className={`w-full h-10 flex items-center gap-2.5 px-3.5 rounded-full text-[13.5px] font-medium transition-colors cursor-pointer ${
               view === 'artifacts'
                 ? 'bg-sidebar-accent text-sidebar-accent-foreground'
                 : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
@@ -172,16 +188,20 @@ export const Sidebar: React.FC<{
         <div className="flex-1 overflow-y-auto px-2.5 pt-4 pb-3">
           {filteredChats.length > 0 ? (
             <div>
-              <p className="px-2.5 pb-1.5 text-[11.5px] font-medium text-muted-foreground/75">
+              <p className="px-3.5 pb-1.5 text-[11.5px] font-medium text-muted-foreground/75">
                 {searchQuery ? 'Results' : 'Recent'}
               </p>
               <nav className="space-y-0.5" aria-label="Recent chats">
-                {filteredChats.map((chat) => {
+                {filteredChats.map((chat, idx) => {
                   const isActive = view === 'chat' && activeConversation?.id === chat.id;
                   return (
-                    <div key={chat.id} className="group relative">
+                    <div
+                      key={chat.id}
+                      style={{ animationDelay: `${Math.min(idx * 25, 200)}ms` }}
+                      className="group relative animate-fade-in"
+                    >
                       {editingId === chat.id ? (
-                        <div className="flex items-center gap-1 px-1 py-0.5">
+                        <div className="flex items-center gap-1 px-0.5 py-0.5 animate-fade-in">
                           <input
                             autoFocus
                             value={editValue}
@@ -190,13 +210,13 @@ export const Sidebar: React.FC<{
                               if (e.key === 'Enter') confirmRename();
                               if (e.key === 'Escape') setEditingId(null);
                             }}
-                            className="flex-1 min-w-0 h-8 px-2 rounded-md text-[13px] bg-sidebar-accent text-foreground outline-none border border-ring/40"
+                            className="flex-1 min-w-0 h-8 px-3 rounded-full text-[13px] bg-sidebar-accent text-foreground outline-none border border-ring/40"
                           />
                           <button
                             type="button"
                             onClick={confirmRename}
                             aria-label="Confirm rename"
-                            className="p-1.5 rounded-md text-foreground hover:bg-sidebar-accent cursor-pointer"
+                            className="w-7 h-7 rounded-full flex items-center justify-center text-foreground hover:bg-sidebar-accent cursor-pointer shrink-0"
                           >
                             <Check className="w-3.5 h-3.5" />
                           </button>
@@ -204,13 +224,13 @@ export const Sidebar: React.FC<{
                             type="button"
                             onClick={() => setEditingId(null)}
                             aria-label="Cancel rename"
-                            className="p-1.5 rounded-md text-muted-foreground hover:bg-sidebar-accent cursor-pointer"
+                            className="w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:bg-sidebar-accent cursor-pointer shrink-0"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       ) : (
-                        <div className="flex items-center">
+                        <div className="flex items-center gap-0.5">
                           <button
                             type="button"
                             onClick={() => {
@@ -218,7 +238,7 @@ export const Sidebar: React.FC<{
                               onViewChange('chat');
                               onClose();
                             }}
-                            className={`flex-1 min-w-0 h-9 text-left px-2.5 rounded-lg text-[13.5px] transition-colors truncate flex items-center cursor-pointer ${
+                            className={`flex-1 min-w-0 h-9 text-left px-3.5 rounded-full text-[13.5px] transition-colors truncate flex items-center cursor-pointer ${
                               isActive
                                 ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
                                 : 'text-sidebar-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground'
@@ -226,12 +246,12 @@ export const Sidebar: React.FC<{
                           >
                             <span className="truncate">{chat.title}</span>
                           </button>
-                          <div className="hidden group-hover:flex items-center gap-0.5 pr-1 shrink-0">
+                          <div className="hidden group-hover:flex items-center gap-0.5 pr-1 shrink-0 animate-fade-in">
                             <button
                               type="button"
                               onClick={() => startRename(chat.id, chat.title)}
                               aria-label="Rename chat"
-                              className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-sidebar-accent cursor-pointer"
+                              className="w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-sidebar-accent cursor-pointer"
                             >
                               <Pencil className="w-3 h-3" />
                             </button>
@@ -239,7 +259,7 @@ export const Sidebar: React.FC<{
                               type="button"
                               onClick={() => deleteConversation(chat.id)}
                               aria-label="Delete chat"
-                              className="p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
+                              className="w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -252,16 +272,16 @@ export const Sidebar: React.FC<{
               </nav>
             </div>
           ) : (
-            <p className="px-2.5 text-[12.5px] text-muted-foreground/70">
+            <p className="px-3.5 text-[12.5px] text-muted-foreground/70 animate-fade-in">
               {searchQuery ? 'No matching chats' : 'No chats yet'}
             </p>
           )}
         </div>
 
         {/* Auth footer */}
-        <div className="border-t border-sidebar-border/80 p-2.5">
+        <div className="border-t border-sidebar-border/80 p-3">
           {user ? (
-            <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex items-center justify-between gap-2 pl-2 pr-1">
               <div className="min-w-0">
                 <div className="truncate text-[13px] font-medium text-foreground">
                   {user.displayName || 'Account'}
@@ -273,7 +293,7 @@ export const Sidebar: React.FC<{
                 onClick={signOutUser}
                 aria-label="Sign out"
                 title="Sign out"
-                className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-colors cursor-pointer shrink-0"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-colors cursor-pointer shrink-0"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -282,7 +302,7 @@ export const Sidebar: React.FC<{
             <button
               type="button"
               onClick={signInWithGoogle}
-              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-sidebar-border bg-background/60 px-3 text-[13px] font-medium text-foreground hover:bg-sidebar-accent transition-colors cursor-pointer"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-sidebar-border bg-background/70 px-4 text-[13px] font-medium text-foreground hover:bg-sidebar-accent transition-colors cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5 shrink-0" />
               <span className="whitespace-nowrap">Sign in with Google</span>

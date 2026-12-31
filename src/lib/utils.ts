@@ -81,7 +81,7 @@ export function computeSimpleDiff(oldText: string, newText: string): DiffLine[] 
 
 export function buildMarkdownReport(project: Project, audit: AuditSummary | null): string {
   const lines: string[] = [
-    `# Crawl Agent — SEO & Engineering Report`,
+    `# Hyper Copilot — SEO & Engineering Report`,
     ``,
     `- **Project**: ${project.name}`,
     `- **Target Website**: ${project.websiteUrl || 'Not specified'}`,

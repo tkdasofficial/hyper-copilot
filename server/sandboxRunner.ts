@@ -10,7 +10,7 @@ import {
 } from './terminalPolicy.ts';
 import { sanitizeSegment } from './ssrf.ts';
 
-const SANDBOX_ROOT = path.join(os.tmpdir(), 'crawl-agent-sandboxes');
+const SANDBOX_ROOT = path.join(os.tmpdir(), 'hyper-copilot-sandboxes');
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -175,7 +175,7 @@ export function cancelSandboxExecution(executionId: string, ownerId: string, pro
 export function getPythonBridgeScript(): string {
   return `#!/usr/bin/env python3
 """
-Crawl Agent — Optional Local Python Agent Bridge
+Hyper Copilot — Optional Local Python Agent Bridge
 Enables Crawl4AI / Playwright / BeautifulSoup execution on your own workstation
 when headless browser binaries are not provisioned in the cloud container.
 
@@ -210,7 +210,7 @@ def crawl_basic(url: str) -> dict:
     }
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Crawl Agent Local Python Bridge")
+    parser = argparse.ArgumentParser(description="Hyper Copilot Local Python Bridge")
     parser.add_argument("--url", required=True, help="Public URL to crawl")
     args = parser.parse_args()
     print(json.dumps(crawl_basic(args.url), indent=2))
