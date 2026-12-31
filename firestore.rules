@@ -1,0 +1,316 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerUid(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function ownsProject(projectId) {
+      return isSignedIn()
+        && isValidId(projectId)
+        && exists(/databases/$(database)/documents/projects/$(projectId))
+        && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalInt(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && isValidOptionalString(data, 'photoURL', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll(['ownerId', 'theme', 'defaultAutonomyLevel', 'defaultModelTier', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'theme', 'defaultAutonomyLevel', 'defaultModelTier', 'maxPagesDefault', 'maxDepthDefault', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId
+        && data.theme in ['dark', 'light']
+        && data.defaultAutonomyLevel is int && data.defaultAutonomyLevel >= 1 && data.defaultAutonomyLevel <= 5
+        && data.defaultModelTier in ['fast', 'general', 'deep']
+        && isValidOptionalInt(data, 'maxPagesDefault', 1, 100)
+        && isValidOptionalInt(data, 'maxDepthDefault', 1, 5)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'websiteUrl', 'autonomyLevel', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'websiteUrl', 'description', 'autonomyLevel',
+          'repoUrl', 'lastHealthScore', 'lastCrawlAt', 'crawlMaxPages',
+          'crawlMaxDepth', 'crawlDelayMs', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.websiteUrl is string && data.websiteUrl.size() <= 500
+        && isValidOptionalString(data, 'description', 600)
+        && data.autonomyLevel is int && data.autonomyLevel >= 1 && data.autonomyLevel <= 5
+        && isValidOptionalString(data, 'repoUrl', 500)
+        && (!('lastHealthScore' in data) || (data.lastHealthScore is number && data.lastHealthScore >= 0 && data.lastHealthScore <= 100))
+        && isValidOptionalString(data, 'lastCrawlAt', 64)
+        && isValidOptionalInt(data, 'crawlMaxPages', 1, 100)
+        && isValidOptionalInt(data, 'crawlMaxDepth', 1, 5)
+        && isValidOptionalInt(data, 'crawlDelayMs', 0, 10000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectRecord(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'kind', 'title', 'status', 'data', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && isValidOptionalString(data, 'kind', 64)
+        && isValidOptionalString(data, 'title', 240)
+        && isValidOptionalString(data, 'status', 64)
+        && (!('data' in data) || (data.data is map && data.data.size() <= 60))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEncryptedSecret(data, projectId) {
+      return data.keys().hasAll([
+          'ownerId', 'projectId', 'name', 'integration', 'maskedPreview',
+          'ciphertext', 'iv', 'authTag', 'enabled', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'projectId', 'name', 'integration', 'maskedPreview',
+          'ciphertext', 'iv', 'authTag', 'enabled', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.integration is string && data.integration.size() >= 1 && data.integration.size() <= 64
+        && data.maskedPreview is string && data.maskedPreview.size() >= 1 && data.maskedPreview.size() <= 48
+        && data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 8192
+        && data.iv is string && data.iv.size() >= 8 && data.iv.size() <= 128
+        && data.authTag is string && data.authTag.size() >= 8 && data.authTag.size() <= 128
+        && data.enabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Users (PII strictly isolated to owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwnerUid(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwnerUid(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwnerUid(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwnerUid(userId);
+
+      match /settings/{settingId} {
+        allow get: if isValidId(userId) && isValidId(settingId) && isOwnerUid(userId);
+        allow list: if isOwnerUid(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(settingId)
+          && isOwnerUid(userId)
+          && isValidUserSettings(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(settingId)
+          && isOwnerUid(userId)
+          && isValidUserSettings(incoming(), userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'theme', 'defaultAutonomyLevel', 'defaultModelTier',
+            'maxPagesDefault', 'maxDepthDefault', 'updatedAt'
+          ])
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time;
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(settingId) && isOwnerUid(userId);
+      }
+    }
+
+    // Projects
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(projectId)
+        && existing().ownerId == request.auth.uid
+        && isValidProject(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'websiteUrl', 'description', 'autonomyLevel', 'repoUrl',
+          'lastHealthScore', 'lastCrawlAt', 'crawlMaxPages', 'crawlMaxDepth',
+          'crawlDelayMs', 'updatedAt'
+        ])
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+
+      // Conversations & nested messages
+      match /conversations/{conversationId} {
+        allow get: if isValidId(projectId) && isValidId(conversationId) && isSignedIn() && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId) && isValidId(conversationId)
+          && isValidProjectRecord(incoming(), projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time
+          && ownsProject(projectId);
+        allow update: if isVerifiedUser()
+          && isValidId(projectId) && isValidId(conversationId)
+          && existing().ownerId == request.auth.uid
+          && isValidProjectRecord(incoming(), projectId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'data', 'updatedAt'])
+          && incoming().ownerId == existing().ownerId
+          && incoming().projectId == existing().projectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(conversationId) && existing().ownerId == request.auth.uid;
+
+        match /messages/{messageId} {
+          allow get: if isValidId(projectId) && isValidId(conversationId) && isValidId(messageId) && isSignedIn() && existing().ownerId == request.auth.uid;
+          allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+          allow create: if isVerifiedUser()
+            && isValidId(projectId) && isValidId(conversationId) && isValidId(messageId)
+            && isValidProjectRecord(incoming(), projectId)
+            && incoming().createdAt == request.time && incoming().updatedAt == request.time
+            && ownsProject(projectId);
+          allow update: if isVerifiedUser()
+            && isValidId(projectId) && isValidId(conversationId) && isValidId(messageId)
+            && existing().ownerId == request.auth.uid
+            && isValidProjectRecord(incoming(), projectId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'data', 'updatedAt'])
+            && incoming().ownerId == existing().ownerId
+            && incoming().projectId == existing().projectId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time;
+          allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(conversationId) && isValidId(messageId) && existing().ownerId == request.auth.uid;
+        }
+      }
+
+      // Encrypted Secrets (AES-256-GCM envelope only; plaintext rejected)
+      match /encryptedSecrets/{secretId} {
+        allow get: if isValidId(projectId) && isValidId(secretId) && isSignedIn() && existing().ownerId == request.auth.uid;
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(projectId) && isValidId(secretId)
+          && isValidEncryptedSecret(incoming(), projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time
+          && ownsProject(projectId);
+        allow update: if isVerifiedUser()
+          && isValidId(projectId) && isValidId(secretId)
+          && existing().ownerId == request.auth.uid
+          && isValidEncryptedSecret(incoming(), projectId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'integration', 'maskedPreview', 'ciphertext', 'iv', 'authTag', 'enabled', 'updatedAt'
+          ])
+          && incoming().ownerId == existing().ownerId
+          && incoming().projectId == existing().projectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isVerifiedUser() && isValidId(projectId) && isValidId(secretId) && existing().ownerId == request.auth.uid;
+      }
+
+      // Standard owner-scoped project subcollections
+      match /{subCol}/{docId} {
+        allow get: if subCol in [
+            'audits', 'issues', 'crawls', 'crawledPages', 'keywords',
+            'serpSnapshots', 'competitors', 'recommendations', 'jobs',
+            'terminalLogs', 'reports', 'codeChanges', 'deployments',
+            'monitoringSnapshots', 'integrations', 'agentEvents'
+          ]
+          && isValidId(projectId) && isValidId(docId)
+          && isSignedIn() && existing().ownerId == request.auth.uid;
+        allow list: if subCol in [
+            'audits', 'issues', 'crawls', 'crawledPages', 'keywords',
+            'serpSnapshots', 'competitors', 'recommendations', 'jobs',
+            'terminalLogs', 'reports', 'codeChanges', 'deployments',
+            'monitoringSnapshots', 'integrations', 'agentEvents'
+          ]
+          && isSignedIn() && resource.data.ownerId == request.auth.uid;
+        allow create: if subCol in [
+            'audits', 'issues', 'crawls', 'crawledPages', 'keywords',
+            'serpSnapshots', 'competitors', 'recommendations', 'jobs',
+            'terminalLogs', 'reports', 'codeChanges', 'deployments',
+            'monitoringSnapshots', 'integrations', 'agentEvents'
+          ]
+          && isVerifiedUser()
+          && isValidId(projectId) && isValidId(docId)
+          && isValidProjectRecord(incoming(), projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time
+          && ownsProject(projectId);
+        allow update: if subCol in [
+            'audits', 'issues', 'crawls', 'crawledPages', 'keywords',
+            'serpSnapshots', 'competitors', 'recommendations', 'jobs',
+            'terminalLogs', 'reports', 'codeChanges', 'deployments',
+            'monitoringSnapshots', 'integrations', 'agentEvents'
+          ]
+          && isVerifiedUser()
+          && isValidId(projectId) && isValidId(docId)
+          && existing().ownerId == request.auth.uid
+          && isValidProjectRecord(incoming(), projectId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'data', 'updatedAt'])
+          && incoming().ownerId == existing().ownerId
+          && incoming().projectId == existing().projectId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if subCol in [
+            'audits', 'issues', 'crawls', 'crawledPages', 'keywords',
+            'serpSnapshots', 'competitors', 'recommendations', 'jobs',
+            'terminalLogs', 'reports', 'codeChanges', 'deployments',
+            'monitoringSnapshots', 'integrations', 'agentEvents'
+          ]
+          && isVerifiedUser()
+          && isValidId(projectId) && isValidId(docId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

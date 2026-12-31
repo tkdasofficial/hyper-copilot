@@ -1,0 +1,1215 @@
+MASTER BUILD PROMPT
+
+AUTONOMOUS WEBSITE INTELLIGENCE & ENGINEERING AGENT
+
+1. PROJECT OBJECTIVE
+
+Build a professional, production-oriented, full-stack Autonomous Website Intelligence, SEO Research, Search Ranking Improvement, and Website Engineering Platform.
+
+This must be a real, functional application — not a static prototype, landing page, simulated chatbot, or collection of disconnected UI screens.
+
+The platform should combine capabilities inspired by professional SEO research platforms, autonomous AI research agents, coding agents, and website engineering tools.
+
+The system must allow a user to submit a website URL, provide or import its source code, and instruct an autonomous AI agent to research, audit, understand, debug, improve, test, and prepare the website for deployment.
+
+The application must support multiple independent users and projects.
+
+Primary objective:
+
+Research → Discover → Analyze → Diagnose → Plan → Implement → Test → Verify → Deploy → Monitor.
+
+The AI agent should work autonomously within explicitly defined permissions and execution limits.
+
+---
+
+2. TECHNOLOGY STACK — MANDATORY
+
+Use the following architecture.
+
+Development Platform
+
+- Google AI Studio Build Mode.
+- Use its full-stack application runtime and supported integrations.
+
+Frontend
+
+- React.
+- TypeScript.
+- Vite where supported by the generated environment.
+- Tailwind CSS.
+- Responsive, mobile-first design.
+- Installable Progressive Web App (PWA).
+- Lucide icons.
+- Reusable component architecture.
+
+Backend
+
+- Firebase as the primary backend platform.
+- Cloud Firestore as the primary application database.
+- Firebase Authentication.
+- Firebase Storage for project files, reports, exports, and workspace snapshots.
+- Firebase Security Rules.
+- Server-side Node.js runtime using the supported Google AI Studio / Cloud Run environment.
+- Background task processing through a durable job queue implemented with Firestore and server-side workers.
+- Scheduled processing using supported scheduler infrastructure where available.
+
+Do not unnecessarily introduce Supabase, Cloudflare, MongoDB, or another competing primary backend.
+
+AI Engine
+
+Use the Gemini API through the server-side environment.
+
+Initial model configuration:
+
+- Primary economical model: "gemini-3.5-flash-lite".
+- Advanced model: "gemini-3.8-flash", only when available to the project.
+- Keep model identifiers configurable through a central model registry.
+- Do not hardcode a model ID throughout the application.
+- Add model fallback, quota handling, rate-limit handling, retry policies, and request cancellation.
+
+Use the most capable model actually available under the configured account's free-tier eligibility and quota.
+
+Do not assume that every model, grounding feature, or API capability is available for free.
+
+Never expose Gemini API keys in frontend code, browser storage, logs, or public configuration.
+
+Research and Crawler Technologies
+
+Use compatible open-source technologies wherever the runtime permits:
+
+- Python.
+- Crawl4AI.
+- Playwright.
+- BeautifulSoup.
+- Requests / HTTPX.
+- Sitemap and robots.txt parsers.
+- HTML, metadata, structured-data, and link extractors.
+
+Execution Infrastructure
+
+Build a real execution service for terminal operations and Python workloads.
+
+Preferred architecture:
+
+- Isolated Python execution worker.
+- Container-based or otherwise strongly isolated execution.
+- Restricted workspace.
+- Job-based execution.
+- Execution timeout and resource limits.
+- Persistent workspace snapshots in Firebase Storage.
+- Execution metadata and logs in Firestore.
+
+Use the available Google Cloud execution infrastructure where it can be provisioned without requiring a paid upgrade.
+
+If a dedicated Python execution service cannot be provisioned in the available environment, implement a compatible local Python Agent Bridge as a fallback. Clearly distinguish local execution from cloud execution.
+
+Do not represent a simulated terminal as a real terminal.
+
+---
+
+3. CORE PRODUCT EXPERIENCE
+
+The application must have a conversational AI interface.
+
+Users should be able to communicate naturally with the agent.
+
+Example instructions:
+
+- Audit my website.
+- Find all technical SEO problems.
+- Research my top competitors.
+- Find keyword opportunities.
+- Analyze why my website is not ranking.
+- Inspect my source code.
+- Find and fix broken links.
+- Improve page performance.
+- Optimize images.
+- Fix structured data.
+- Generate an SEO improvement plan.
+- Implement the approved fixes.
+- Run the project.
+- Test the changes.
+- Prepare a deployment.
+- Generate a complete ZIP of the updated source code.
+
+The agent must maintain project context across sessions.
+
+Every project must have:
+
+- Project identity.
+- Website URL.
+- Project source.
+- Crawl configuration.
+- Research history.
+- SEO audit history.
+- Agent conversation history.
+- Code changes.
+- Execution history.
+- Reports.
+- Deployment records.
+- Monitoring history.
+
+Users must be able to resume previous work without repeating everything.
+
+---
+
+4. AUTONOMOUS AGENT ORCHESTRATION
+
+Implement one central Master Agent Orchestrator.
+
+The Master Agent should coordinate specialist modules rather than relying on one enormous prompt.
+
+Required specialist modules:
+
+A. Website Discovery Agent
+
+- Discover website URLs.
+- Read sitemap.xml.
+- Read robots.txt.
+- Discover internal links.
+- Identify important page groups.
+- Detect canonical URLs.
+- Identify subdomains where relevant.
+- Discover publicly accessible related websites.
+
+B. Website Crawler Agent
+
+- Crawl public pages.
+- Parse HTML.
+- Support JavaScript-rendered pages using Playwright.
+- Extract titles, descriptions, headings, canonical URLs, metadata, images, links, scripts, and structured data.
+- Detect duplicate and near-duplicate pages.
+- Maintain crawl history.
+- Deduplicate URLs.
+- Respect robots.txt, crawl delays, site policies, and request limits.
+- Avoid aggressive crawling and anti-bot circumvention.
+
+C. Keyword Intelligence Agent
+
+- Discover keyword opportunities.
+- Identify primary and secondary keywords.
+- Identify long-tail keywords.
+- Perform keyword clustering.
+- Detect search intent.
+- Identify informational, commercial, navigational, and transactional intent.
+- Suggest keyword-to-page mapping.
+- Detect keyword cannibalization.
+- Identify content opportunities.
+
+Do not invent search volume, keyword difficulty, CPC, or traffic metrics.
+
+Clearly label unavailable metrics, third-party estimates, and model-generated estimates.
+
+D. SERP Intelligence Agent
+
+- Research public search results.
+- Analyze available Google and Bing SERP information.
+- Identify ranking pages.
+- Compare titles, descriptions, content structures, and search intent.
+- Identify featured snippets and other visible SERP features when supported.
+- Save dated SERP snapshots.
+- Compare changes over time.
+
+Do not claim complete access to Google's private ranking systems.
+
+E. Competitor Intelligence Agent
+
+- Discover relevant competitors.
+- Analyze competitor websites.
+- Identify overlapping keywords.
+- Compare content depth.
+- Compare website structures.
+- Identify content gaps.
+- Identify technical advantages and weaknesses.
+- Generate evidence-backed competitive reports.
+
+F. Technical SEO Agent
+
+Audit:
+
+- HTTP status codes.
+- Redirect chains.
+- Broken internal and external links.
+- Canonical configuration.
+- Robots directives.
+- Sitemap validity.
+- Indexability.
+- Meta titles and descriptions.
+- Heading hierarchy.
+- Duplicate content.
+- Pagination.
+- Hreflang where applicable.
+- Structured data.
+- Open Graph.
+- Twitter metadata.
+- HTTPS.
+- Mobile usability.
+- Page performance.
+- Core Web Vitals when actual measurements are available.
+- JavaScript rendering problems.
+- Internal linking.
+- Orphan pages.
+
+G. Image SEO Agent
+
+- Discover all accessible website images.
+- Extract filenames, alt attributes, dimensions, formats, and sizes.
+- Detect missing alt text.
+- Identify oversized images.
+- Identify inappropriate formats.
+- Recommend AVIF and WebP.
+- Generate optimized image copies when source files are available and modification is authorized.
+- Preserve original images.
+- Detect broken image references.
+- Generate appropriate descriptive alt text.
+- Recommend responsive image configurations.
+- Detect image loading problems.
+
+H. Content Intelligence Agent
+
+- Analyze page content.
+- Detect thin content.
+- Detect duplicate content.
+- Identify missing topics.
+- Analyze headings and structure.
+- Identify search intent mismatches.
+- Suggest content improvements.
+- Generate outlines and drafts.
+- Recommend internal links.
+- Identify content decay.
+
+Never automatically publish generated content without explicit authorization.
+
+I. Codebase Intelligence Agent
+
+- Import website source code.
+- Analyze directory structures.
+- Identify frameworks and dependencies.
+- Detect frontend and backend architecture.
+- Inspect routing.
+- Inspect configuration files.
+- Analyze API integrations.
+- Identify SEO implementation.
+- Identify security weaknesses.
+- Detect bugs and dependency issues.
+- Map important files and components.
+
+J. Debugging and Engineering Agent
+
+- Diagnose issues.
+- Locate root causes.
+- Generate fixes.
+- Modify source files.
+- Install compatible dependencies.
+- Run tests.
+- Run linting.
+- Run builds.
+- Inspect errors.
+- Retry failed operations intelligently.
+- Generate patches and change summaries.
+- Preserve original files and maintain rollback points.
+
+K. Deployment Agent
+
+- Detect deployment configuration.
+- Inspect hosting configuration.
+- Validate build settings.
+- Check environment variables.
+- Prepare deployment artifacts.
+- Generate deployment instructions.
+- Execute deployment only through an authorized deployment adapter.
+- Verify deployment results.
+- Record deployment history.
+- Support rollback where possible.
+
+L. Strategy Agent
+
+- Consolidate all research.
+- Prioritize problems.
+- Estimate impact and effort.
+- Generate an actionable SEO roadmap.
+- Track completed recommendations.
+- Measure improvements using subsequent observations.
+
+---
+
+5. BUILT-IN TERMINAL AND EXECUTION ENVIRONMENT
+
+This is a mandatory core feature.
+
+Create a real terminal interface integrated into the application.
+
+Terminal UI
+
+Include:
+
+- Terminal window.
+- Command input.
+- Live output.
+- Standard output.
+- Standard error.
+- Execution status.
+- Process exit code.
+- Execution duration.
+- Timestamped logs.
+- Clear terminal.
+- Command history.
+- Running and completed jobs.
+- Cancel execution.
+- Download execution logs.
+
+Runtime Capabilities
+
+The execution engine should support:
+
+- Python.
+- Node.js.
+- npm.
+- pip.
+- Project build commands.
+- Test commands.
+- Lint commands.
+- Crawler execution.
+- Playwright execution where supported.
+- ZIP creation.
+- File inspection.
+- Controlled file modifications.
+
+Safety
+
+- Use isolated execution environments.
+- Never execute arbitrary user code on the main application server.
+- Never run containers with privileged host access.
+- Restrict filesystem access.
+- Apply execution timeouts.
+- Apply memory and CPU limits.
+- Restrict outbound network access by default.
+- Allow only necessary network access for authorized crawling and integrations.
+- Record all executed commands.
+- Require approval for destructive operations.
+- Never expose internal server files or other users' workspaces.
+
+The AI Agent must be able to request terminal jobs and inspect their actual results.
+
+---
+
+6. BUILT-IN MINI BACKEND AND SECRET VAULT
+
+Create a built-in integration and credential management subsystem.
+
+It must not require a third-party credential just to start using the platform.
+
+Core Credentials Policy
+
+All core product features must work without users providing external API keys, PATs, SDK credentials, or service account credentials.
+
+Optional integrations must never block initial application setup or ordinary SEO research.
+
+Secret Vault
+
+Allow users to optionally add:
+
+- API keys.
+- Personal access tokens.
+- JSON credentials.
+- Service configuration.
+- SDK credentials.
+- Deployment credentials.
+- Other integration secrets.
+
+Features:
+
+- Add secret.
+- Edit secret.
+- Delete secret.
+- Enable / disable secret.
+- Select its project scope.
+- Assign it to an integration.
+- Validate credentials when possible.
+- Import JSON configuration.
+- Display masked values.
+- Maintain secret access history.
+
+Security Requirements
+
+- Encrypt credentials using authenticated encryption such as AES-256-GCM.
+- Keep encryption keys in server-side secret configuration.
+- Never store plaintext secrets.
+- Never return secret values to the browser after storage.
+- Never place credentials in AI conversation history.
+- Never include credentials in terminal logs.
+- Never expose credentials in reports or ZIP exports.
+- Use per-user and per-project access controls.
+- Implement secure credential rotation and deletion.
+- Do not store sensitive service-account private keys unless the integration specifically requires them and secure handling is available.
+
+If secure encryption infrastructure is unavailable, disable secret persistence rather than silently storing plaintext.
+
+Integration Architecture
+
+Create reusable integration adapters for:
+
+- GitHub.
+- Firebase.
+- Google Search Console.
+- Google Analytics.
+- Hosting providers.
+- DNS providers.
+- Other APIs.
+
+Publicly accessible resources should work without authentication wherever technically possible.
+
+Private or account-specific operations may require optional user authorization.
+
+---
+
+7. WEBSITE SOURCE CODE MANAGEMENT
+
+The agent must support two source-code workflows.
+
+A. GitHub
+
+- Import public repositories.
+- Inspect repository structure.
+- Read files.
+- Analyze dependencies.
+- Identify branches and commits.
+- Detect changes.
+- Generate patches.
+- Prepare commits.
+- Export modified source code.
+
+For private repositories, provide an optional authorization workflow.
+
+Do not require GitHub credentials to inspect public repositories.
+
+B. Local Project Upload
+
+Support:
+
+- ZIP uploads.
+- Source-code directory uploads where supported.
+- Multiple file uploads.
+- Project extraction.
+- File tree visualization.
+- File preview.
+- File editing.
+- Diff viewer.
+- File restoration.
+- ZIP export.
+
+Never overwrite original source files without preserving a restorable snapshot.
+
+Code Editor
+
+Include:
+
+- File explorer.
+- Syntax highlighting.
+- Code viewer.
+- Editable files.
+- Diff comparison.
+- Search across files.
+- Dependency viewer.
+- Change history.
+
+The agent must understand the project structure before implementing complex modifications.
+
+---
+
+8. WEBSITE AND DOMAIN INTELLIGENCE
+
+Users should be able to enter any publicly accessible website URL.
+
+Analyze:
+
+- Domain accessibility.
+- DNS records.
+- Nameservers.
+- SSL certificate.
+- HTTPS configuration.
+- Redirects.
+- Response headers.
+- Server information where publicly exposed.
+- Robots.txt.
+- Sitemap.
+- Indexability.
+- Canonical configuration.
+- Publicly accessible subdomains where discoverable.
+
+Provide a domain diagnostics dashboard.
+
+Support DNS and hosting configuration recommendations.
+
+Do not claim that the platform can modify a domain registrar, DNS zone, or hosting account without the relevant authorization.
+
+---
+
+9. SEO AUDIT AND RANKING DASHBOARD
+
+Create a comprehensive SEO dashboard.
+
+Overall Website Health
+
+Display:
+
+- SEO health score.
+- Technical SEO score.
+- On-page SEO score.
+- Content quality indicators.
+- Image SEO score.
+- Performance indicators.
+- Indexability indicators.
+- Security indicators.
+
+Explain how every score is calculated.
+
+Never present a model-generated score as an official Google ranking score.
+
+Issue Classification
+
+Classify issues into:
+
+- Critical.
+- High.
+- Medium.
+- Low.
+- Informational.
+
+Every issue must contain:
+
+- Issue title.
+- Description.
+- Affected URL.
+- Evidence.
+- Root cause.
+- Recommended solution.
+- Estimated impact.
+- Implementation difficulty.
+- Suggested priority.
+- Verification status.
+
+Ranking Intelligence
+
+Display:
+
+- Tracked keywords.
+- Observed ranking positions.
+- Ranking URLs.
+- SERP competitors.
+- Search intent.
+- Ranking history.
+- Visibility trends.
+- Keyword opportunities.
+
+Distinguish between:
+
+1. Actual Search Console data.
+2. Observed public SERP data.
+3. Estimated or model-generated metrics.
+
+Never guarantee top rankings or claim 100% accurate rankings.
+
+---
+
+10. RESEARCH AND WEB CRAWLING
+
+The system must support autonomous research.
+
+Workflow:
+
+1. Receive domain.
+2. Validate URL.
+3. Discover sitemap.
+4. Discover important pages.
+5. Crawl within configured limits.
+6. Extract page-level data.
+7. Discover relevant competitors.
+8. Research keywords.
+9. Analyze public SERPs.
+10. Compare competitors.
+11. Identify gaps.
+12. Generate recommendations.
+13. Save research evidence.
+14. Produce a report.
+
+Each research record must preserve:
+
+- Source URL.
+- Retrieval timestamp.
+- Relevant extracted evidence.
+- Research method.
+- Metric source.
+- Confidence level.
+
+Support crawl controls:
+
+- Maximum pages.
+- Maximum depth.
+- Delay between requests.
+- Allowed domains.
+- Excluded paths.
+- JavaScript rendering.
+- Scheduled recrawls.
+
+Respect website policies and robots.txt. Do not bypass authentication, CAPTCHAs, paywalls, or technical access controls.
+
+---
+
+11. AUTONOMOUS WORKFLOW AND APPROVAL SYSTEM
+
+The agent must support multiple autonomy levels.
+
+Level 1 — Research Only
+
+Read, crawl, analyze, and report.
+
+Level 2 — Recommend
+
+Generate actionable recommendations and implementation plans.
+
+Level 3 — Prepare Changes
+
+Create patches and modified files without applying them to the original project.
+
+Level 4 — Apply and Test
+
+Apply approved changes in a separate workspace and run tests.
+
+Level 5 — Authorized Deployment
+
+Deploy approved changes through an available deployment adapter.
+
+Require explicit approval before:
+
+- Production deployment.
+- Deleting data.
+- Overwriting original files.
+- Modifying DNS.
+- Changing security rules.
+- Performing destructive database operations.
+- Sending external communications.
+- Using credentials for sensitive account operations.
+
+Allow users to configure autonomy preferences per project.
+
+---
+
+12. JOB QUEUE AND BACKGROUND PROCESSING
+
+Long-running tasks must not block the main application.
+
+Implement a persistent job management system using Firestore.
+
+Job types:
+
+- Website crawl.
+- SEO audit.
+- Competitor research.
+- Keyword research.
+- Codebase analysis.
+- Python execution.
+- Build.
+- Test.
+- Deployment.
+- Report generation.
+
+Every job must have:
+
+- Unique ID.
+- User ID.
+- Project ID.
+- Job type.
+- Status.
+- Priority.
+- Creation timestamp.
+- Start timestamp.
+- Completion timestamp.
+- Progress.
+- Current step.
+- Logs.
+- Error details.
+- Retry count.
+- Cancellation support.
+
+Support:
+
+- Queued.
+- Running.
+- Completed.
+- Failed.
+- Cancelled.
+- Waiting for approval.
+
+Use idempotency and retry limits.
+
+Persist job state so that refreshing the application does not lose progress.
+
+---
+
+13. CHATBOT UI / UX
+
+Use this GitHub repository strictly as a UI/UX visual reference:
+
+https://github.com/tkdasofficial/super-copilot
+
+Study its publicly accessible interface and identify relevant visual patterns.
+
+IMPORTANT:
+
+- Use its clean chatbot layout as inspiration.
+- Do not copy its functionality.
+- Do not copy its backend.
+- Do not copy its business logic.
+- Do not claim ownership of its design.
+- Build original application components.
+
+Main Chat Interface
+
+Include:
+
+- Sidebar.
+- Project selector.
+- New conversation.
+- Conversation history.
+- Main chat area.
+- User messages.
+- Agent responses.
+- Markdown rendering.
+- Code blocks.
+- Syntax highlighting.
+- Copy code.
+- Structured tables.
+- Charts.
+- Expandable research evidence.
+- File attachments.
+- Tool activity cards.
+- Live task status.
+- Terminal output previews.
+- Approval requests.
+- Message input.
+- Stop generation.
+- Regenerate response.
+
+Agent Activity Display
+
+The user must be able to see what the agent is doing.
+
+Display live events such as:
+
+- Planning task.
+- Discovering URLs.
+- Crawling pages.
+- Extracting metadata.
+- Researching keywords.
+- Analyzing competitors.
+- Reading source files.
+- Editing files.
+- Running commands.
+- Running tests.
+- Preparing deployment.
+- Verifying results.
+
+Every event should include timestamp, status, and relevant details.
+
+Do not fabricate activity logs. Show actual tool execution events.
+
+Design Direction
+
+Build a clean, premium, minimal, professional interface.
+
+Requirements:
+
+- Dark theme as default.
+- Light theme option.
+- Consistent typography.
+- Clear hierarchy.
+- Compact controls.
+- Well-spaced layouts.
+- Responsive design.
+- Smooth but restrained animations.
+- Accessible contrast.
+- Mobile-friendly navigation.
+- No excessive gradients.
+- No unnecessary decorative elements.
+- No cluttered dashboards.
+
+The interface should feel like a professional AI engineering workspace.
+
+---
+
+14. APPLICATION MODULES
+
+Create the following main navigation:
+
+1. Dashboard
+2. AI Agent
+3. Projects
+4. Website Explorer
+5. SEO Audit
+6. Keyword Intelligence
+7. SERP Research
+8. Competitor Intelligence
+9. Content Intelligence
+10. Technical SEO
+11. Image SEO
+12. Codebase Manager
+13. Code Editor
+14. Terminal
+15. Jobs & Activity
+16. Reports
+17. Integrations
+18. Secret Vault
+19. Monitoring
+20. Settings
+
+Every navigation item must open a functional module.
+
+Do not create empty pages, dead buttons, or decorative controls that do nothing.
+
+---
+
+15. REPORTS AND FILE GENERATION
+
+Allow the agent to generate:
+
+- PDF.
+- CSV.
+- TXT.
+- JSON.
+- Markdown.
+- ZIP.
+
+Reports must include:
+
+- Project information.
+- Research date.
+- Executive summary.
+- Findings.
+- Evidence.
+- Metrics and their sources.
+- Recommendations.
+- Priority.
+- Implementation status.
+
+ZIP generation must support:
+
+- Complete modified source code.
+- Directory structure.
+- Relevant configuration files.
+- Documentation.
+- Generated reports.
+
+Never include secrets, environment files containing credentials, private keys, or hidden platform configuration in exports.
+
+---
+
+16. DATABASE ARCHITECTURE
+
+Design a scalable Firestore data model.
+
+Create collections for:
+
+- users
+- userSettings
+- projects
+- projectMembers
+- websites
+- conversations
+- messages
+- agentRuns
+- agentEvents
+- jobs
+- jobLogs
+- crawls
+- crawledPages
+- keywords
+- keywordGroups
+- serpSnapshots
+- competitors
+- seoAudits
+- seoIssues
+- recommendations
+- codebases
+- filesMetadata
+- codeChanges
+- executionSessions
+- terminalLogs
+- integrations
+- encryptedSecrets
+- reports
+- deployments
+- monitoringSnapshots
+- notifications
+
+Use subcollections where appropriate.
+
+Requirements:
+
+- Stable document IDs.
+- Server timestamps.
+- User and project ownership.
+- Pagination.
+- Query-friendly indexing.
+- Data retention policies.
+- Secure access rules.
+- Referential consistency at the application layer.
+- Avoid unnecessarily large documents.
+
+Do not store entire crawled HTML pages or huge log streams inside a single Firestore document. Store large artifacts in Firebase Storage and maintain metadata and references in Firestore.
+
+---
+
+17. AUTHENTICATION AND MULTI-USER SECURITY
+
+Implement:
+
+- Google Sign-In.
+- Email/password authentication where supported.
+- Sign out.
+- Session persistence.
+- User profile.
+- Project ownership.
+- Private project access.
+- Optional project sharing.
+
+Security requirements:
+
+- Users must only access their own private resources.
+- Every project query must enforce ownership or membership.
+- Validate all backend requests.
+- Never trust client-supplied user IDs.
+- Verify Firebase authentication on server-side operations.
+- Apply rate limits.
+- Validate uploaded files.
+- Prevent path traversal.
+- Prevent cross-user data access.
+- Protect all execution and integration endpoints.
+
+Generate and verify production-ready Firebase Security Rules.
+
+Do not deploy permissive rules such as unrestricted public reads or writes.
+
+---
+
+18. PERFORMANCE AND RELIABILITY
+
+Implement:
+
+- Lazy loading.
+- Code splitting.
+- Pagination.
+- Virtualized long lists.
+- Efficient Firestore queries.
+- Caching where appropriate.
+- Request deduplication.
+- Background processing.
+- Error boundaries.
+- Graceful empty states.
+- Retry handling.
+- Loading states.
+- Offline-friendly application shell.
+- Responsive layout.
+
+Use actual performance measurements where available.
+
+Do not claim successful crawling, code modification, testing, or deployment unless the corresponding operation has actually completed.
+
+---
+
+19. ZERO-CREDENTIAL INITIAL BUILD REQUIREMENT
+
+This is a critical instruction.
+
+Do not interrupt the initial build or request additional third-party credentials, API keys, PATs, SDKs, external account access, or paid integrations.
+
+Use the built-in capabilities of Google AI Studio, Firebase, Gemini, available Google Cloud services, and freely accessible public resources.
+
+The application must provide useful core functionality without requiring users to configure external integrations.
+
+If an optional integration requires authorization:
+
+- Build its adapter.
+- Create its configuration interface.
+- Mark it as optional.
+- Provide a credential-free alternative where possible.
+- Continue implementing the rest of the application.
+
+Do not wait for unavailable credentials.
+
+Do not create dependencies on paid services merely to complete the initial build.
+
+Do not silently claim that unavailable capabilities are working.
+
+If an infrastructure capability cannot be provisioned in the current free environment, implement the compatible architecture, document the limitation, and continue building all other functionality.
+
+---
+
+20. BUILD STRATEGY
+
+Do not attempt to generate disconnected screens and declare the project complete.
+
+Implement the application in dependency order.
+
+Stage 1 — Foundation
+
+- Project architecture.
+- React frontend.
+- Design system.
+- Responsive layout.
+- Firebase connection.
+- Authentication.
+- Firestore.
+- Storage.
+- Security rules.
+- Gemini server-side integration.
+
+Stage 2 — Agent Core
+
+- Chat interface.
+- Conversation persistence.
+- Master orchestrator.
+- Tool registry.
+- Agent event logging.
+- Background jobs.
+- Model configuration.
+- Error handling.
+
+Stage 3 — SEO Intelligence
+
+- Website discovery.
+- Crawler.
+- Page extraction.
+- SEO audit.
+- Keyword research.
+- SERP research.
+- Competitor analysis.
+- Image SEO.
+- Reports.
+
+Stage 4 — Engineering Workspace
+
+- Codebase import.
+- GitHub public repository support.
+- File explorer.
+- Code editor.
+- Diff viewer.
+- ZIP import/export.
+- Terminal interface.
+- Python execution worker or local bridge.
+- Job monitoring.
+
+Stage 5 — Autonomous Operations
+
+- Fix generation.
+- Controlled file modification.
+- Testing.
+- Build verification.
+- Deployment adapters.
+- Approval system.
+- Rollback support.
+
+Stage 6 — Final Quality Assurance
+
+- Full functional testing.
+- Authentication testing.
+- Security rules testing.
+- Cross-user isolation testing.
+- SEO workflow testing.
+- Crawler testing.
+- Terminal execution testing.
+- ZIP export testing.
+- Mobile responsiveness testing.
+- Error and recovery testing.
+
+---
+
+21. ACCEPTANCE CRITERIA
+
+The application is not complete merely because its UI renders.
+
+Verify the following:
+
+1. A user can sign in.
+2. A user can create a project.
+3. A user can submit a website URL.
+4. The crawler can retrieve and analyze accessible pages.
+5. The SEO audit produces evidence-backed findings.
+6. The agent can preserve research history.
+7. The user can inspect structured findings.
+8. The agent can analyze an imported source repository.
+9. The codebase explorer can display files.
+10. The code editor can create a change.
+11. A real terminal execution can return actual output.
+12. Background jobs survive page refreshes.
+13. The agent can create and export a ZIP.
+14. Generated reports can be downloaded.
+15. Secrets are never exposed to the browser.
+16. Different users cannot access one another's private projects.
+17. Production deployment requires authorization.
+18. Failed operations display useful errors.
+19. Mobile layouts work correctly.
+20. No major UI control is non-functional or misleading.
+
+For every acceptance criterion, record:
+
+- Status.
+- Evidence.
+- Test result.
+- Known limitation.
+
+---
+
+22. FINAL DELIVERY
+
+Deliver a complete working application with:
+
+- Full React source code.
+- Server-side backend implementation.
+- Firebase integration.
+- Firestore data model.
+- Security rules.
+- Gemini integration.
+- Agent orchestration.
+- SEO research modules.
+- Crawler implementation.
+- Terminal execution architecture.
+- Codebase management.
+- File generation.
+- Reports.
+- Responsive PWA.
+- Documentation.
+- Environment configuration template.
+- Setup instructions.
+- Testing results.
+
+Also provide a final implementation report containing:
+
+1. Completed features.
+2. Partially completed features.
+3. Unavailable infrastructure capabilities.
+4. Actual Firebase services configured.
+5. Gemini model configured.
+6. Database collections created.
+7. Security rules status.
+8. Terminal execution status.
+9. Crawler execution status.
+10. Tests executed and results.
+11. Known limitations.
+12. Next required actions.
+
+FINAL INSTRUCTION
+
+Build this as a real autonomous engineering and SEO intelligence platform.
+
+Prioritize actual functionality, security, maintainability, and reliable execution over superficial feature counts.
+
+Do not stop after generating the initial interface.
+
+Do not replace real functionality with mock data, simulated execution, fake terminal output, or fabricated SEO metrics.
+
+Continue implementing the remaining modules, verify each major workflow, fix errors, and maintain a clear record of what is genuinely operational.
+
+When a capability cannot be fully enabled in the current infrastructure, provide the best working implementation available without requesting paid services or blocking the rest of the project.
+
+The finished application must be a professional, extensible foundation suitable for personal use today and future public SaaS expansion.
