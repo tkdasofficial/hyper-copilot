@@ -215,11 +215,22 @@ export interface AgentActivityEvent {
   durationMs: number;
 }
 
+export type ChatMessageType =
+  | 'normal'
+  | 'initial_ack'
+  | 'achievement'
+  | 'error_recovery'
+  | 'approval_request'
+  | 'final_report';
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   createdAt: string;
+  messageType?: ChatMessageType;
+  taskId?: string;
+  achievementTitle?: string;
   modelUsed?: string;
   events?: AgentActivityEvent[];
   sources?: GroundedSource[];
@@ -229,6 +240,7 @@ export interface ChatMessage {
     approved?: boolean;
   };
   attachmentName?: string;
+  attachmentSubtitle?: string;
 }
 
 export interface Conversation {
@@ -337,6 +349,7 @@ export interface MonitoringSnapshot {
 export interface ServerHealth {
   ok: boolean;
   geminiConfigured: boolean;
+  chatBackend?: string;
   vaultEncryptionConfigured: boolean;
   executionEnvironment: string;
   nodeVersion: string;

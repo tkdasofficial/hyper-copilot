@@ -10,10 +10,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test server/ssrf.test.ts server/seoAudit.test.ts server/terminalPolicy.test.ts src/lib/responseClassifier.test.ts src/lib/artifacts.test.ts"
+    "test": "tsx --test server/ssrf.test.ts server/seoAudit.test.ts server/terminalPolicy.test.ts server/achievementEngine.test.ts server/zipService.test.ts server/fileProcessor.test.ts src/lib/responseClassifier.test.ts src/lib/artifacts.test.ts"
   },
   "dependencies": {
-    "@firebase/eslint-plugin-security-rules": "^0.0.2",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
@@ -21,7 +20,6 @@
     "dotenv": "^17.2.3",
     "eslint": "^10.17.0",
     "express": "^4.21.2",
-    "firebase": "^13.5.1",
     "jose": "^6.3.1",
     "jszip": "^3.10.2",
     "lucide-react": "^0.546.0",

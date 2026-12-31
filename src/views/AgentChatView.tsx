@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import JSZip from 'jszip';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Components } from 'react-markdown';
@@ -29,19 +28,17 @@ import {
   ShieldCheck,
   Square,
   Terminal,
-  ThumbsDown,
-  ThumbsUp,
   TrendingUp,
   Volume2,
   VolumeX,
   Wrench,
-  X,
   Zap,
 } from 'lucide-react';
 import { useWorkspace } from '../lib/workspaceContext';
 import { downloadTextFile, isValidSafeUrl } from '../lib/utils';
 import { segmentAssistantMessage, type ClassifiedSegment } from '../lib/responseClassifier';
 import { FormatPreviewCard } from '../components/FormatPreviewCard';
+import { FileAttachmentCard, type AttachmentStatus } from '../components/FileAttachmentCard';
 import { CHAT_TASK_MODES, TaskModeSelector, type ChatTaskMode } from '../components/TaskModeSelector';
 import { BrandIcon } from '../components/BrandIcon';
 import type { AgentActivityEvent, ChatMessage } from '../types';
@@ -158,22 +155,30 @@ const markdownComponents: Components = {
   hr: () => <hr className="border-border my-4" />,
 };
 
-const useSegmentedTypewriter = (segments: ClassifiedSegment[], enabled: boolean) => {
+const TYPEWRITER_CPS = 200; // 200 characters per second, revealed smoothly one by one
+
+const useSegmentedTypewriter = (
+  segments: ClassifiedSegment[],
+  enabled: boolean,
+  onComplete?: () => void,
+) => {
   const [charCounts, setCharCounts] = useState<number[]>(() =>
     enabled ? segments.map(() => 0) : segments.map((s) => s.content.length),
   );
   const [allDone, setAllDone] = useState(!enabled);
   const rafRef = useRef(0);
   const startRef = useRef(0);
+  const completedRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   const timing = useMemo(() => {
     let offset = 0;
     return segments.map((s) => {
-      const cps = s.type === 'deliverable' ? 280 : 120;
-      const duration = Math.max(0.08, s.content.length / cps);
+      const duration = s.content.length / TYPEWRITER_CPS;
       const start = offset;
       offset += duration;
-      return { cps, duration, start, len: s.content.length };
+      return { cps: TYPEWRITER_CPS, duration, start, len: s.content.length };
     });
   }, [segments]);
 
@@ -183,12 +188,20 @@ const useSegmentedTypewriter = (segments: ClassifiedSegment[], enabled: boolean)
       setAllDone(true);
       return;
     }
-    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reduced) {
       setCharCounts(segments.map((s) => s.content.length));
       setAllDone(true);
+      if (!completedRef.current) {
+        completedRef.current = true;
+        onCompleteRef.current?.();
+      }
       return;
     }
+
+    completedRef.current = false;
     setCharCounts(segments.map(() => 0));
     setAllDone(false);
     startRef.current = performance.now();
@@ -197,8 +210,9 @@ const useSegmentedTypewriter = (segments: ClassifiedSegment[], enabled: boolean)
     const tick = (now: number) => {
       const elapsed = (now - startRef.current) / 1000;
       const counts = timing.map((t) => {
-        if (elapsed < t.start) return 0;
-        return Math.min(Math.floor((elapsed - t.start) * t.cps), t.len);
+        if (elapsed <= t.start) return 0;
+        const shown = Math.floor((elapsed - t.start) * t.cps);
+        return Math.min(shown, t.len);
       });
       setCharCounts(counts);
       if (elapsed < totalDuration) {
@@ -206,6 +220,10 @@ const useSegmentedTypewriter = (segments: ClassifiedSegment[], enabled: boolean)
       } else {
         setCharCounts(segments.map((s) => s.content.length));
         setAllDone(true);
+        if (!completedRef.current) {
+          completedRef.current = true;
+          onCompleteRef.current?.();
+        }
       }
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -245,30 +263,28 @@ const DeliverableActions: React.FC<{ content: string; label: string }> = ({ cont
   );
 };
 
-/* ── Tool execution event cards ── */
+/* ── Optional collapsed execution details (never primary chat experience) ── */
 const ToolEventsList: React.FC<{ events: AgentActivityEvent[] }> = ({ events }) => {
   const [open, setOpen] = useState(false);
   if (!events.length) return null;
   return (
-    <div className="rounded-[22px] border border-border bg-card overflow-hidden animate-card-enter">
+    <div className="pt-1">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-colors cursor-pointer"
+        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-medium text-muted-foreground hover:text-foreground border border-border/80 bg-card hover:bg-accent transition-colors cursor-pointer"
       >
-        <span className="font-medium">
-          {events.length} {events.length === 1 ? 'tool step' : 'tool steps'} executed
-        </span>
-        {open ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        <span>{open ? 'Hide details' : 'Details'}</span>
+        {open ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
       </button>
       {open && (
-        <div className="divide-y divide-border border-t border-border animate-collapse-in">
+        <div className="mt-2 rounded-[20px] border border-border bg-card divide-y divide-border overflow-hidden animate-collapse-in">
           {events.map((evt) => (
-            <div key={evt.id} className="px-4 py-2.5 text-xs flex items-center justify-between gap-3">
+            <div key={evt.id} className="px-4 py-2 text-xs flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="font-medium text-foreground truncate">{evt.label}</div>
                 <div className="text-[11px] text-muted-foreground truncate">
-                  {evt.tool} · {evt.detail}
+                  {evt.detail}
                 </div>
               </div>
               <span className="font-mono tabular-nums text-[11px] text-muted-foreground shrink-0">
@@ -286,29 +302,55 @@ const ToolEventsList: React.FC<{ events: AgentActivityEvent[] }> = ({ events }) 
 const MessageItem: React.FC<{
   message: ChatMessage;
   previousUserPrompt?: string;
+  fullTurnContent?: string;
+  showActionBar?: boolean;
   isNew: boolean;
   onNotice: (text: string) => void;
-}> = ({ message, previousUserPrompt, isNew, onNotice }) => {
+  onQuickPrompt: (prompt: string) => void;
+  onRevealComplete: (id: string) => void;
+  onRevealTick: () => void;
+}> = ({
+  message,
+  previousUserPrompt,
+  fullTurnContent,
+  showActionBar = false,
+  isNew,
+  onNotice,
+  onQuickPrompt,
+  onRevealComplete,
+  onRevealTick,
+}) => {
   const isUser = message.role === 'user';
   const [copied, setCopied] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  const [feedback, setFeedback] = useState<'up' | 'down' | null>(null);
   const [reported, setReported] = useState(false);
-  const mountedRef = useRef(false);
+  const [approvalDecision, setApprovalDecision] = useState<'approved' | 'declined' | null>(null);
 
-  const shouldAnimate = isNew && !isUser && !mountedRef.current;
-  useEffect(() => {
-    mountedRef.current = true;
-  }, []);
+  const shouldAnimate = isNew && !isUser;
 
   const segments = useMemo(
     () => (isUser ? [] : segmentAssistantMessage(message.content, previousUserPrompt)),
     [isUser, message.content, previousUserPrompt],
   );
-  const { charCounts, allDone } = useSegmentedTypewriter(segments, shouldAnimate);
+  const handleComplete = useCallback(() => {
+    onRevealComplete(message.id);
+  }, [message.id, onRevealComplete]);
+  const { charCounts, allDone } = useSegmentedTypewriter(segments, shouldAnimate, handleComplete);
+
+  const totalShownChars = useMemo(
+    () => charCounts.reduce((acc, c) => acc + c, 0),
+    [charCounts],
+  );
+  useEffect(() => {
+    if (shouldAnimate && !allDone && totalShownChars > 0) {
+      onRevealTick();
+    }
+  }, [shouldAnimate, allDone, totalShownChars, onRevealTick]);
+
+  const actionText = fullTurnContent || message.content;
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(message.content).catch(() => {});
+    navigator.clipboard.writeText(actionText).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
@@ -323,7 +365,7 @@ const MessageItem: React.FC<{
       setSpeaking(false);
       return;
     }
-    const plain = message.content
+    const plain = actionText
       .replace(/```[\s\S]*?```/g, ' code block ')
       .replace(/`([^`]+)`/g, '$1')
       .replace(/[#*_~>\-|]/g, '')
@@ -357,9 +399,12 @@ const MessageItem: React.FC<{
         <div className="flex justify-end">
           <div className={`rounded-[24px] bg-muted text-foreground ${sizeClass}`}>
             {message.attachmentName && (
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <Paperclip className="w-3 h-3" />
-                <span className="truncate">{message.attachmentName}</span>
+              <div className="mb-2">
+                <FileAttachmentCard
+                  name={message.attachmentName}
+                  subtitle={message.attachmentSubtitle}
+                  compact
+                />
               </div>
             )}
             <p className="leading-relaxed whitespace-pre-wrap break-words">{message.content}</p>
@@ -367,8 +412,6 @@ const MessageItem: React.FC<{
         </div>
       ) : (
         <div className="space-y-3 w-full">
-          {message.events && message.events.length > 0 && <ToolEventsList events={message.events} />}
-
           {segments.map((seg, i) => {
             const displayed = seg.content.slice(0, charCounts[i] ?? seg.content.length);
             const isActive = activeSegIdx === i;
@@ -413,6 +456,41 @@ const MessageItem: React.FC<{
             );
           })}
 
+          {message.approvalRequired && allDone && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {approvalDecision ? (
+                <span className="text-xs text-muted-foreground">
+                  {approvalDecision === 'approved' ? 'Confirmation noted.' : 'Action cancelled.'}
+                </span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApprovalDecision('approved');
+                      onQuickPrompt(
+                        'I confirm I want to review deployment requirements and checklist steps before authorizing production deployment.',
+                      );
+                    }}
+                    className="rounded-full bg-foreground text-background px-4 py-1.5 text-xs font-medium hover:opacity-85 transition-opacity cursor-pointer"
+                  >
+                    Review deployment checklist
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApprovalDecision('declined');
+                      onNotice('No deployment or destructive action will be performed.');
+                    }}
+                    className="rounded-full border border-border bg-card text-foreground px-4 py-1.5 text-xs font-medium hover:bg-accent transition-colors cursor-pointer"
+                  >
+                    Keep read-only
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           {message.sources && message.sources.length > 0 && allDone && (
             <div className="flex flex-wrap gap-1.5 pt-0.5">
               {message.sources.slice(0, 8).map((src, idx) =>
@@ -432,8 +510,8 @@ const MessageItem: React.FC<{
             </div>
           )}
 
-          {message.content && allDone && (
-            <div className="flex items-center gap-1 pt-0.5 animate-fade-in">
+          {message.content && allDone && showActionBar && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5 animate-fade-in">
               <button
                 type="button"
                 onClick={handleSpeak}
@@ -459,50 +537,23 @@ const MessageItem: React.FC<{
               <button
                 type="button"
                 onClick={() => {
-                  setFeedback((prev) => (prev === 'up' ? null : 'up'));
-                  onNotice('Feedback saved.');
-                }}
-                title="Good response"
-                aria-label="Good response"
-                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  feedback === 'up'
-                    ? 'bg-accent text-foreground'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-accent'
-                }`}
-              >
-                <ThumbsUp className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setFeedback((prev) => (prev === 'down' ? null : 'down'));
-                  onNotice('Thanks — feedback recorded.');
-                }}
-                title="Needs improvement"
-                aria-label="Needs improvement"
-                className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
-                  feedback === 'down'
-                    ? 'bg-accent text-foreground'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-accent'
-                }`}
-              >
-                <ThumbsDown className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
                   setReported(true);
                   onNotice('Response flagged for review.');
                 }}
                 disabled={reported}
-                title="Flag response"
-                aria-label="Flag response"
+                title="Report response"
+                aria-label="Report response"
                 className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 ${
                   reported ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-accent'
                 }`}
               >
                 <Flag className="w-3.5 h-3.5" />
               </button>
+              {message.events && message.events.length > 0 && (
+                <div className="ml-1">
+                  <ToolEventsList events={message.events} />
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -563,6 +614,56 @@ const MarqueeRow: React.FC<{
   );
 };
 
+interface ActiveZipMeta {
+  archiveId: string;
+  name: string;
+  extractedCount: number;
+  framework: string;
+  isCodebase: boolean;
+  healthScore: number;
+  issueCount: number;
+  excludedSecretsCount: number;
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+interface UploadedFileCard {
+  id: string;
+  name: string;
+  status: AttachmentStatus;
+  subtitle: string;
+  sizeBytes: number;
+  category?: string;
+  aiContext?: string;
+  archiveId?: string;
+  isCodebase?: boolean;
+  framework?: string;
+  extractedCount?: number;
+  backend?: string;
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isLikelyTextFile(file: File): boolean {
+  if (file.type.startsWith('text/')) return true;
+  if (/json|xml|javascript|typescript|csv|yaml|x-sh|svg/.test(file.type)) return true;
+  return /\.(txt|md|mdx|html|htm|css|scss|sass|less|js|jsx|mjs|cjs|ts|tsx|json|jsonc|xml|csv|tsv|svg|py|go|rs|java|kt|c|cpp|h|hpp|cs|php|rb|sh|bash|zsh|sql|yaml|yml|toml|ini|log|rst|graphql|gql|vue|svelte|swift|dart|lua|r)$/i.test(
+    file.name,
+  );
+}
+
 export const AgentChatView: React.FC = () => {
   const {
     activeConversation,
@@ -575,10 +676,19 @@ export const AgentChatView: React.FC = () => {
 
   const [input, setInput] = useState('');
   const [taskMode, setTaskMode] = useState<ChatTaskMode>('general');
-  const [attachment, setAttachment] = useState<{ name: string; content: string } | null>(null);
+  const [uploadedFile, setUploadedFile] = useState<UploadedFileCard | null>(null);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [archivesByConv, setArchivesByConv] = useState<Record<string, ActiveZipMeta>>({});
+  const [pendingArchive, setPendingArchive] = useState<ActiveZipMeta | null>(null);
   const [thinkingPhase, setThinkingPhase] = useState<ThinkingPhase>('thinking');
   const [isListening, setIsListening] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const isUploadingFile = uploadedFile?.status === 'uploading';
+
+  const activeConvArchive = activeConversation?.id
+    ? archivesByConv[activeConversation.id] || null
+    : null;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -598,10 +708,17 @@ export const AgentChatView: React.FC = () => {
 
   const messages = activeConversation?.messages || [];
   const knownIdsRef = useRef<Set<string>>(new Set(messages.map((m) => m.id)));
+  const activeConvIdRef = useRef<string | undefined>(activeConversation?.id);
   const [newMessageIds, setNewMessageIds] = useState<Set<string>>(new Set());
 
-  // Track genuinely newly arrived assistant messages for smooth typewriter reveal
+  // Reset known IDs cleanly when switching conversations so history renders instantly without re-typing
   useEffect(() => {
+    if (activeConvIdRef.current !== activeConversation?.id) {
+      activeConvIdRef.current = activeConversation?.id;
+      knownIdsRef.current = new Set((activeConversation?.messages || []).map((m) => m.id));
+      setNewMessageIds(new Set());
+      return;
+    }
     const added: string[] = [];
     for (const msg of messages) {
       if (!knownIdsRef.current.has(msg.id)) {
@@ -616,7 +733,25 @@ export const AgentChatView: React.FC = () => {
         return next;
       });
     }
-  }, [messages]);
+  }, [activeConversation?.id, activeConversation?.messages, messages]);
+
+  const handleRevealComplete = useCallback((id: string) => {
+    setNewMessageIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const handleRevealTick = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 180) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
 
   // Auto-hide transient toast notice
   useEffect(() => {
@@ -698,8 +833,27 @@ export const AgentChatView: React.FC = () => {
   };
 
   const handleSubmit = async (customPrompt?: string, overrideMode?: ChatTaskMode) => {
-    const text = (customPrompt ?? input).trim();
-    if (!text || isAgentRunning) return;
+    const rawText = (customPrompt ?? input).trim();
+    if (isUploadingFile) {
+      setNotice('Please wait a moment for the file upload to finish.');
+      return;
+    }
+    if (isAgentRunning) return;
+
+    const stagedZip = pendingArchive;
+    const archiveToUse = stagedZip || activeConvArchive;
+    const readyFile = uploadedFile?.status === 'ready' && !uploadedFile.archiveId ? uploadedFile : null;
+    const text =
+      rawText ||
+      (stagedZip
+        ? stagedZip.isCodebase
+          ? `Analyze all files in "${stagedZip.name}", summarize the architecture and purpose, and highlight any bugs, risks, or improvements.`
+          : `Read and summarize all extracted files in "${stagedZip.name}".`
+        : readyFile
+          ? `Analyze and summarize "${readyFile.name}".`
+          : '');
+    if (!text) return;
+
     if (isListening && recognitionRef.current) {
       recognitionRef.current.stop();
       setIsListening(false);
@@ -707,11 +861,25 @@ export const AgentChatView: React.FC = () => {
     const modeId = overrideMode ?? taskMode;
     const modeCfg = CHAT_TASK_MODES.find((m) => m.id === modeId) || CHAT_TASK_MODES[0];
 
-    setThinkingPhase(detectThinkingPhase(text, modeId));
+    setThinkingPhase(archiveToUse || readyFile ? 'inspecting' : detectThinkingPhase(text, modeId));
     setInput('');
     transcriptRef.current = '';
-    const attached = attachment;
-    setAttachment(null);
+
+    const attachedForSend = readyFile
+      ? { name: readyFile.name, content: readyFile.aiContext || readyFile.subtitle }
+      : undefined;
+    const attachmentName = stagedZip?.name || readyFile?.name;
+    const attachmentSubtitle = stagedZip
+      ? `${stagedZip.extractedCount} files · ${stagedZip.framework}`
+      : readyFile?.subtitle;
+
+    // Move staged file/ZIP out of composer immediately into the sent chat message
+    if (readyFile) {
+      setUploadedFile(null);
+    }
+    if (stagedZip) {
+      setPendingArchive(null);
+    }
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
 
     await sendAgentMessage({
@@ -719,7 +887,15 @@ export const AgentChatView: React.FC = () => {
       tier: modeCfg.tier,
       useSearchGrounding: modeCfg.useSearchGrounding,
       useMapsGrounding: modeCfg.useMapsGrounding,
-      attachment: attached || undefined,
+      attachment: attachedForSend,
+      attachmentName,
+      attachmentSubtitle,
+      archiveId: archiveToUse?.archiveId,
+      onConversationReady: (convId) => {
+        if (stagedZip) {
+          setArchivesByConv((prev) => ({ ...prev, [convId]: stagedZip }));
+        }
+      },
     });
   };
 
@@ -733,41 +909,179 @@ export const AgentChatView: React.FC = () => {
     handleSubmit();
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.name.toLowerCase().endsWith('.zip')) {
-      try {
-        const zip = await JSZip.loadAsync(file);
-        const paths = Object.keys(zip.files)
-          .filter((p) => !zip.files[p].dir)
-          .filter((p) => !/(^|\/)(\.env|id_rsa|.*\.pem|.*\.key|credentials\.json)/i.test(p));
-        const treePreview = paths.slice(0, 120).join('\n');
-        const pkgFile = paths.find((p) => /(^|\/)package\.json$/i.test(p));
-        let pkgText = '';
-        if (pkgFile) {
-          pkgText = `\n\n${pkgFile}:\n${(await zip.files[pkgFile].async('string')).slice(0, 1800)}`;
-        }
-        setAttachment({
-          name: file.name,
-          content: `ZIP Archive Summary (${paths.length} non-secret files):\n${treePreview}${pkgText}`,
-        });
-        setNotice(`Attached ${file.name} (${paths.length} files indexed).`);
-      } catch {
-        setNotice('Could not read that ZIP archive.');
-      }
-      return;
+  const handleRemoveArchive = () => {
+    const target = pendingArchive;
+    setPendingArchive(null);
+    if (target) {
+      fetch(`/api/zip/${encodeURIComponent(target.archiveId)}`, { method: 'DELETE' }).catch(() => {});
     }
-    if (file.size > 400_000) {
-      setNotice('Please attach text or code files under 400 KB.');
-      return;
-    }
-    const content = await file.text();
-    setAttachment({ name: file.name, content });
   };
 
-  const hasContent = input.trim().length > 0 || Boolean(attachment);
+  const handleRemoveUploadedFile = () => {
+    if (uploadAbortRef.current) {
+      uploadAbortRef.current.abort();
+      uploadAbortRef.current = null;
+    }
+    setUploadedFile(null);
+  };
+
+  const processSelectedFile = async (file: File) => {
+    if (uploadAbortRef.current) {
+      uploadAbortRef.current.abort();
+    }
+    const cardId = `file-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const isZip = file.name.toLowerCase().endsWith('.zip') || /zip/i.test(file.type);
+    const sizeLabel = formatFileSize(file.size);
+
+    // Show the rounded-rectangle file card INSTANTLY with a circular spinner
+    setUploadedFile({
+      id: cardId,
+      name: file.name,
+      status: 'uploading',
+      subtitle: isZip ? `Uploading & extracting… · ${sizeLabel}` : `Uploading… · ${sizeLabel}`,
+      sizeBytes: file.size,
+    });
+
+    if (file.size === 0) {
+      setUploadedFile({
+        id: cardId,
+        name: file.name,
+        status: 'error',
+        subtitle: 'File is empty',
+        sizeBytes: 0,
+      });
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setUploadedFile({
+        id: cardId,
+        name: file.name,
+        status: 'error',
+        subtitle: 'Max file size is 15 MB',
+        sizeBytes: file.size,
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+
+    try {
+      const payload: Record<string, unknown> = {
+        filename: file.name,
+        mimeType: file.type || undefined,
+        action: isZip ? 'extract_zip' : 'auto',
+        persistToStorage: true,
+      };
+
+      if (!isZip && isLikelyTextFile(file) && file.size <= 2 * 1024 * 1024) {
+        payload.textContent = await file.text();
+      } else {
+        payload.dataBase64 = await fileToBase64(file);
+      }
+
+      if (controller.signal.aborted) return;
+
+      const res = await fetch('/api/files/process', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify(payload),
+      });
+
+      const rawText = await res.text();
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = {};
+      }
+
+      if (!res.ok || data.ok !== true) {
+        throw new Error(
+          typeof data.error === 'string' && data.error
+            ? data.error
+            : `Upload failed (HTTP ${res.status})`,
+        );
+      }
+
+      if (isZip && typeof data.archiveId === 'string') {
+        const meta: ActiveZipMeta = {
+          archiveId: data.archiveId,
+          name: String(data.name || file.name),
+          extractedCount: Number(data.extractedCount || 0),
+          framework: String(data.framework || 'Archive'),
+          isCodebase: Boolean(data.isCodebase),
+          healthScore: Number(data.healthScore ?? 100),
+          issueCount: Number(data.issueCount ?? 0),
+          excludedSecretsCount: Number(data.excludedSecretsCount ?? 0),
+        };
+        setPendingArchive(meta);
+        // Clear uploading card once staged archive card takes over cleanly in composer
+        setUploadedFile(null);
+        const secretNote =
+          meta.excludedSecretsCount > 0
+            ? ` · ${meta.excludedSecretsCount} sensitive file(s) excluded`
+            : '';
+        setNotice(
+          `Ready: ${meta.name} (${meta.extractedCount} files · ${meta.framework}${secretNote})`,
+        );
+        return;
+      }
+
+      const summary = String(data.summary || sizeLabel);
+      setUploadedFile({
+        id: cardId,
+        name: String(data.name || file.name),
+        status: 'ready',
+        subtitle: summary,
+        sizeBytes: file.size,
+        category: typeof data.category === 'string' ? data.category : undefined,
+        aiContext: typeof data.aiContext === 'string' ? data.aiContext : undefined,
+        backend: typeof data.backend === 'string' ? data.backend : undefined,
+      });
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') return;
+      const msg = err instanceof Error ? err.message : 'Upload failed';
+      setUploadedFile({
+        id: cardId,
+        name: file.name,
+        status: 'error',
+        subtitle: msg,
+        sizeBytes: file.size,
+      });
+      setNotice(msg);
+    } finally {
+      if (uploadAbortRef.current === controller) {
+        uploadAbortRef.current = null;
+      }
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
+    if (!file) return;
+    try {
+      await processSelectedFile(file);
+    } finally {
+      // Clear input value only after reading finishes so mobile WebKit keeps the File valid
+      inputEl.value = '';
+    }
+  };
+
+  const handleDropFile = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void processSelectedFile(file);
+    }
+  };
+
+  const hasReadyFile = uploadedFile?.status === 'ready';
+  const hasContent =
+    input.trim().length > 0 || hasReadyFile || Boolean(pendingArchive);
 
   return (
     <div className="flex flex-col h-full flex-1 min-w-0 bg-background">
@@ -805,13 +1119,34 @@ export const AgentChatView: React.FC = () => {
                 msg.role === 'assistant'
                   ? [...messages.slice(0, idx)].reverse().find((m) => m.role === 'user')?.content
                   : undefined;
+              const nextMsg = messages[idx + 1];
+              const isEndOfAssistantTurn =
+                msg.role === 'assistant' &&
+                (!nextMsg || nextMsg.role === 'user') &&
+                !(idx === messages.length - 1 && isAgentRunning);
+              let fullTurnContent: string | undefined;
+              if (isEndOfAssistantTurn) {
+                let start = idx;
+                while (start > 0 && messages[start - 1].role === 'assistant') {
+                  start -= 1;
+                }
+                fullTurnContent = messages
+                  .slice(start, idx + 1)
+                  .map((m) => m.content)
+                  .join('\n\n');
+              }
               return (
                 <MessageItem
                   key={msg.id}
                   message={msg}
                   previousUserPrompt={prevUser}
+                  fullTurnContent={fullTurnContent}
+                  showActionBar={isEndOfAssistantTurn}
                   isNew={newMessageIds.has(msg.id)}
                   onNotice={setNotice}
+                  onQuickPrompt={(p) => handleSubmit(p)}
+                  onRevealComplete={handleRevealComplete}
+                  onRevealTick={handleRevealTick}
                 />
               );
             })}
@@ -832,22 +1167,34 @@ export const AgentChatView: React.FC = () => {
         <div className="max-w-[720px] mx-auto">
           <div
             data-composer-shell
-            className="border border-border bg-card rounded-[28px] transition-all duration-200 focus-within:border-foreground/30 focus-within:shadow-sm overflow-hidden"
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isDraggingFile) setIsDraggingFile(true);
+            }}
+            onDragLeave={() => setIsDraggingFile(false)}
+            onDrop={handleDropFile}
+            className={`border bg-card rounded-[28px] transition-all duration-200 focus-within:border-foreground/30 focus-within:shadow-sm overflow-hidden ${
+              isDraggingFile ? 'border-foreground/50 ring-2 ring-ring/25' : 'border-border'
+            }`}
           >
-            {attachment && (
-              <div className="px-4 pt-3 animate-collapse-in">
-                <div className="inline-flex items-center gap-2 rounded-full border border-border bg-accent pl-3 pr-1.5 py-1 text-[12px] text-foreground">
-                  <Paperclip className="w-3 h-3 text-muted-foreground" />
-                  <span className="truncate max-w-[200px]">{attachment.name}</span>
-                  <button
-                    type="button"
-                    onClick={() => setAttachment(null)}
-                    aria-label="Remove attachment"
-                    className="w-5 h-5 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-background/60 cursor-pointer"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
+            {(uploadedFile || pendingArchive) && (
+              <div className="px-4 pt-3 flex flex-wrap items-center gap-2 animate-collapse-in">
+                {pendingArchive && (
+                  <FileAttachmentCard
+                    name={pendingArchive.name}
+                    subtitle={`${pendingArchive.extractedCount} files · ${pendingArchive.framework}`}
+                    status="ready"
+                    onRemove={handleRemoveArchive}
+                  />
+                )}
+                {uploadedFile && (
+                  <FileAttachmentCard
+                    name={uploadedFile.name}
+                    subtitle={uploadedFile.subtitle}
+                    status={uploadedFile.status}
+                    onRemove={handleRemoveUploadedFile}
+                  />
+                )}
               </div>
             )}
 
@@ -876,7 +1223,6 @@ export const AgentChatView: React.FC = () => {
                 <input
                   ref={fileRef}
                   type="file"
-                  accept=".txt,.md,.html,.htm,.css,.js,.ts,.tsx,.jsx,.json,.xml,.csv,.svg,.zip"
                   onChange={handleFileChange}
                   className="hidden"
                 />
@@ -920,9 +1266,10 @@ export const AgentChatView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleSubmit()}
-                  title="Send message"
-                  aria-label="Send message"
-                  className="w-9 h-9 rounded-full flex items-center justify-center bg-foreground text-background hover:opacity-85 transition-opacity cursor-pointer"
+                  disabled={isUploadingFile}
+                  title={isUploadingFile ? 'Uploading file…' : 'Send message'}
+                  aria-label={isUploadingFile ? 'Uploading file' : 'Send message'}
+                  className="w-9 h-9 rounded-full flex items-center justify-center bg-foreground text-background hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <ArrowUp className="w-[17px] h-[17px]" />
                 </button>

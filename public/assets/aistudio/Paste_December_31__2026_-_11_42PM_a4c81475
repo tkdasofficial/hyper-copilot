@@ -1,0 +1,1381 @@
+MASTER ENGINEERING PROMPT
+
+CHAT-FIRST COPILOT — AUTONOMOUS AI ORCHESTRATION, INTELLIGENT RESPONSE GENERATION & ACHIEVEMENT-BASED COMMUNICATION
+
+1. PRIMARY OBJECTIVE
+
+Upgrade and fully integrate the existing Chat-First Copilot into an advanced autonomous AI agent with intelligent task execution, achievement-based communication, dynamic response generation, real-time streaming and persistent conversational workflows.
+
+The implementation must cover the complete frontend and backend architecture.
+
+The objective is to make the Copilot behave like an intelligent autonomous engineering and research assistant rather than a conventional chatbot, terminal interface or activity-log application.
+
+The system must be capable of:
+
+- Understanding complex user requests.
+- Planning and executing multi-stage tasks.
+- Researching websites and external sources.
+- Inspecting complete codebases.
+- Reading, creating and modifying files.
+- Detecting and fixing errors.
+- Running actual tests and commands through available execution infrastructure.
+- Managing SEO research and website analysis.
+- Preparing and performing authorized deployments.
+- Coordinating specialized AI agents and tools.
+- Reporting meaningful achievements during execution.
+- Generating comprehensive final responses.
+- Maintaining persistent task and conversation history.
+
+Most importantly, the AI must communicate its progress through meaningful achievement summaries, not through conventional logs or predefined step lists.
+
+This is an integration and enhancement of the existing application. Do not create a separate application, duplicate the existing Copilot or replace working functionality unnecessarily.
+
+---
+
+2. EXISTING TECHNOLOGY ARCHITECTURE — STRICT REQUIREMENT
+
+Use the existing technology stack.
+
+Frontend
+
+- Existing React application.
+- Existing component architecture.
+- Existing Chat-First Copilot interface.
+- Existing styling and design system.
+- Existing state management and routing.
+
+Do not migrate the frontend to another framework.
+
+Backend
+
+- Supabase.
+- Supabase PostgreSQL.
+- Supabase Authentication.
+- Supabase Realtime.
+- Supabase Storage.
+- Supabase Edge Functions using Deno.
+
+AI integration
+
+- Google Gemini API.
+- Gemini API requests must execute through secure Supabase Edge Functions.
+- Keep API keys and other secrets exclusively on the server side.
+- Use the existing configured Gemini model wherever possible.
+- Implement a configurable model-selection layer so models can be changed without rewriting orchestration logic.
+
+Do not introduce Firebase, Firebase Functions, Firebase Firestore, or an alternative backend.
+
+Do not move Gemini API calls directly into the browser.
+
+Architecture inspection
+
+Before implementation:
+
+1. Inspect the complete existing frontend.
+2. Inspect all Supabase Edge Functions.
+3. Inspect database tables, relationships and RLS policies.
+4. Inspect existing Gemini integration.
+5. Inspect current conversation and message persistence.
+6. Inspect existing streaming implementation.
+7. Inspect tool and agent execution infrastructure.
+8. Identify existing reusable components.
+9. Identify incomplete, duplicated or disconnected functionality.
+
+Prepare an internal implementation plan and then implement the integration.
+
+Preserve existing database data and working application functionality.
+
+---
+
+3. CORE COMMUNICATION MODEL — ACHIEVEMENT-BASED RESPONSES
+
+The Copilot must use a conversational achievement-based progress communication system.
+
+It must not display traditional execution logs as the primary user experience.
+
+It must not display predefined workflow steps, future steps, checklists or a complete task timeline.
+
+Instead, the AI should perform actual work and communicate meaningful results as normal AI chat messages.
+
+Expected interaction
+
+1. User submits a task.
+2. AI understands the task and begins execution.
+3. AI performs actual research, analysis, coding or other operations.
+4. AI detects a meaningful achievement.
+5. AI generates a short, context-aware summary of that achievement.
+6. Frontend displays the summary as a normal AI message.
+7. AI continues working autonomously.
+8. Additional achievement summaries appear when meaningful results are produced.
+9. AI generates its final response when the task finishes.
+
+The user must not need to send another message to continue the same task.
+
+Fundamental rule
+
+The AI communicates what it has successfully accomplished, not every action it performs.
+
+Do not generate progress messages merely to make the interface look active.
+
+Do not fabricate progress.
+
+Do not claim success before the corresponding operation has actually completed and been verified.
+
+---
+
+4. INTELLIGENT PROGRESS SUMMARY GENERATOR
+
+Create a dedicated Progress Summary Generator integrated with the central AI orchestration system.
+
+This component must transform actual execution results into useful, natural-language conversational updates.
+
+4.1 Dynamic response length
+
+Never enforce a fixed response length.
+
+The AI should determine the appropriate response size based on:
+
+- Achievement complexity.
+- Technical importance.
+- Number of completed operations.
+- Amount of useful information.
+- User relevance.
+- Available evidence.
+- Whether metrics or results need explanation.
+
+Suggested guidelines:
+
+Achievement| Response style
+Small achievement| 1–2 sentences
+Normal achievement| 2–4 sentences
+Complex achievement| Short paragraph with relevant bullets
+Significant result| Summary with useful metrics
+Error or failure| Explain the issue and recovery
+Major milestone| Structured summary
+Final completion| Comprehensive final report
+
+These are flexible guidelines, not rigid templates.
+
+4.2 Example conversation
+
+User:
+
+"Audit my website, find all technical SEO problems, fix them and deploy the changes to Firebase."
+
+AI initial response:
+
+"I'll inspect your website and source code, identify technical SEO issues, implement safe corrections, run verification tests and deploy the verified changes."
+
+Achievement 1:
+
+Website analysis completed
+
+"Successfully inspected the website and discovered its accessible pages. The page structure, metadata, indexing configuration and internal linking are now available for the technical SEO audit."
+
+Achievement 2:
+
+Technical SEO audit completed
+
+"Identified 12 technical issues across the website:
+
+- 3 critical issues.
+- 5 high-priority issues.
+- 4 minor issues.
+
+The findings have been categorized by severity and potential impact."
+
+Achievement 3:
+
+Research completed
+
+"Collected relevant technical documentation and implementation references. The recommended corrections have been evaluated against the existing website architecture."
+
+Achievement 4:
+
+Code corrections implemented
+
+"Successfully corrected the identified critical issues in the affected source files. Existing application functionality has been preserved while the remaining corrections are being completed."
+
+Achievement 5:
+
+Verification completed
+
+"Production build completed successfully, and the available automated tests passed. No new build errors were detected during verification."
+
+Achievement 6:
+
+Deployment completed
+
+"Successfully deployed the updated website to Firebase and verified that the production deployment is responding correctly."
+
+Final response:
+
+Generate a complete summary containing:
+
+- Original problems.
+- Findings.
+- Implemented corrections.
+- Files modified.
+- Tests performed.
+- Remaining issues.
+- Deployment status.
+- Relevant evidence and URLs.
+
+All examples are illustrative. Never hardcode these responses as actual execution results.
+
+---
+
+5. ACHIEVEMENT DETECTION ENGINE
+
+Implement an achievement detection mechanism.
+
+The AI should identify meaningful milestones from actual tool execution results and completed operations.
+
+Examples of achievements:
+
+Research
+
+- Relevant sources discovered.
+- Documentation collected.
+- Research completed.
+- Competitor analysis completed.
+- Important findings identified.
+
+Website intelligence
+
+- Website discovered.
+- Website crawl completed.
+- Pages analyzed.
+- Technical SEO audit completed.
+- Keyword research completed.
+- Competitor comparison completed.
+
+Code engineering
+
+- Repository imported.
+- Codebase analyzed.
+- Bug reproduced.
+- Root cause identified.
+- Code correction implemented.
+- Files successfully modified.
+- Refactoring completed.
+
+Testing
+
+- Tests executed.
+- Tests passed.
+- Build completed.
+- Regression check completed.
+- Deployment verification completed.
+
+DevOps
+
+- Deployment prepared.
+- Deployment completed.
+- Production deployment verified.
+- Rollback completed.
+
+General task execution
+
+- Research phase completed.
+- Important data collected.
+- Analysis completed.
+- Deliverable generated.
+- Task completed.
+
+These are possible achievement categories, not a mandatory sequence.
+
+The AI must dynamically recognize relevant achievements based on the user's request.
+
+Achievement quality requirements
+
+Before generating a progress summary, verify:
+
+1. Did a meaningful result actually occur?
+2. Is there sufficient execution evidence?
+3. Is this result useful to communicate?
+4. Has this achievement already been communicated?
+5. Is the summary accurate?
+6. Does the message contain unnecessary technical details?
+
+Avoid duplicate updates.
+
+Combine closely related small operations into one meaningful achievement rather than generating excessive messages.
+
+---
+
+6. SEPARATE EXECUTION EVENTS FROM USER-FACING RESPONSES
+
+Maintain two distinct layers.
+
+Layer A — Internal execution events
+
+These are structured backend events used for:
+
+- Tool execution.
+- Agent coordination.
+- Task status.
+- File operations.
+- Terminal operations.
+- Research operations.
+- Test results.
+- Errors.
+- Approval requests.
+- Deployment verification.
+- Debugging.
+- Recovery.
+
+These events may contain technical metadata and execution details.
+
+They are not automatically displayed to the user.
+
+Layer B — User-facing AI messages
+
+These are natural-language conversational messages generated from meaningful execution events.
+
+Examples:
+
+- Website analysis completed.
+- Relevant sources collected.
+- Root cause identified.
+- Critical errors corrected.
+- Tests passed successfully.
+- Deployment verified.
+
+Only meaningful achievements, important failures, necessary approval requests and final responses should be communicated.
+
+Do not expose private chain-of-thought, hidden reasoning, internal planning traces or raw model deliberations.
+
+Provide concise action descriptions and verifiable outcomes instead.
+
+---
+
+7. CENTRAL AUTONOMOUS ORCHESTRATION ENGINE
+
+Implement or upgrade a central orchestrator responsible for managing the complete lifecycle of user tasks.
+
+The orchestrator must coordinate:
+
+1. User request processing.
+2. Intent detection.
+3. Task complexity assessment.
+4. Execution planning.
+5. Agent selection.
+6. Tool selection.
+7. Execution management.
+8. Achievement detection.
+9. Progress response generation.
+10. Error handling.
+11. Recovery.
+12. Final response generation.
+
+Execution architecture
+
+Use a structured execution lifecycle:
+
+- REQUEST_RECEIVED
+- REQUEST_ANALYSIS
+- TASK_INITIALIZATION
+- EXECUTION
+- ACHIEVEMENT_DETECTED
+- PROGRESS_RESPONSE_GENERATION
+- CONTINUED_EXECUTION
+- APPROVAL_REQUIRED
+- ERROR_RECOVERY
+- FINALIZATION
+- COMPLETED
+- FAILED
+- CANCELLED
+
+These states are backend orchestration states. They must not appear as a predefined UI checklist.
+
+The orchestrator should support:
+
+- Sequential execution.
+- Parallel execution where appropriate.
+- Dependency management.
+- Long-running tasks.
+- Task cancellation.
+- Retry mechanisms.
+- Timeout management.
+- Recovery after temporary failures.
+- Resumable execution where possible.
+- Safe handling of interrupted connections.
+
+The system must never assume that an asynchronous operation succeeded simply because it was started.
+
+---
+
+8. SPECIALIZED AGENT ARCHITECTURE
+
+Preserve existing agents and implement missing specialized capabilities where necessary.
+
+Suggested agents:
+
+1. Master Orchestrator Agent
+2. Website Discovery Agent
+3. Web Research Agent
+4. Website Crawler Agent
+5. Keyword Intelligence Agent
+6. SERP Intelligence Agent
+7. Competitor Intelligence Agent
+8. Technical SEO Agent
+9. Content Intelligence Agent
+10. Image SEO Agent
+11. Codebase Intelligence Agent
+12. Debugging Agent
+13. Software Engineering Agent
+14. Testing and Verification Agent
+15. Terminal Execution Agent
+16. Deployment Agent
+17. Strategy Agent
+18. Report Generation Agent
+
+The master orchestrator should delegate work based on actual task requirements.
+
+Do not invoke every agent for every request.
+
+Agents must share structured task context, execution results and relevant evidence.
+
+Agent communication should remain backend-side unless a meaningful result is ready to be communicated to the user.
+
+---
+
+9. GEMINI RESPONSE GENERATION ARCHITECTURE
+
+Implement a dedicated response-generation layer around Gemini.
+
+Separate the following responsibilities:
+
+A. Request understanding
+
+Interpret the user's request and identify:
+
+- Intent.
+- Required outcome.
+- Constraints.
+- Relevant tools.
+- Expected deliverables.
+- Execution permissions.
+
+B. Execution intelligence
+
+Determine which tools and agents are necessary and coordinate their execution.
+
+C. Achievement summarization
+
+Convert verified execution results into concise, useful conversational summaries.
+
+D. Final response generation
+
+Generate a comprehensive final answer based on the complete task results.
+
+E. Error communication
+
+Generate understandable explanations for failures and recovery attempts.
+
+F. Conversational continuity
+
+Maintain context between the user's messages, ongoing tasks and previous results.
+
+Response generation rules
+
+- Use natural conversational language.
+- Adapt the response to task complexity.
+- Avoid repetitive introductions.
+- Avoid unnecessary headings.
+- Use bullets only when useful.
+- Include actual metrics when available.
+- Never invent facts or results.
+- Avoid repetitive success messages.
+- Preserve relevant technical terminology.
+- Explain important limitations honestly.
+
+Gemini model configuration
+
+Use the existing Gemini integration.
+
+Implement a server-side configurable model registry with:
+
+- Model identifier.
+- Model capability information.
+- Context limits where available.
+- Output limits.
+- Streaming support.
+- Task suitability.
+- Fallback configuration.
+
+Do not hardcode an outdated Gemini model identifier.
+
+Do not assume a model is free or available without checking its actual configuration and quota.
+
+Support appropriate model selection for:
+
+- Normal conversational responses.
+- Complex reasoning and planning.
+- Research summarization.
+- Code generation.
+- Achievement summaries.
+- Final reports.
+
+Keep all Gemini requests server-side.
+
+---
+
+10. SUPABASE EDGE FUNCTIONS ARCHITECTURE
+
+Integrate the entire system with Supabase Edge Functions.
+
+Inspect existing functions before creating additional ones.
+
+Avoid unnecessary function duplication.
+
+Organize responsibilities logically.
+
+Suggested function responsibilities:
+
+Main orchestration
+
+- Receive user task.
+- Validate user and conversation.
+- Initialize task execution.
+- Coordinate agents and tools.
+- Manage execution state.
+- Trigger response generation.
+
+Gemini response service
+
+- Send Gemini requests.
+- Generate progress summaries.
+- Generate final responses.
+- Handle model errors.
+- Support streaming where appropriate.
+
+Execution event service
+
+- Persist internal execution events.
+- Record tool outcomes.
+- Detect achievement candidates.
+- Prevent duplicate achievements.
+
+Task management
+
+- Create task.
+- Update task status.
+- Resume eligible tasks.
+- Cancel tasks.
+- Handle failures and retries.
+
+Tool execution
+
+- Invoke authorized tools.
+- Capture actual results.
+- Validate execution outcomes.
+- Return structured evidence.
+
+Security
+
+- Validate JWT and user identity.
+- Verify resource ownership.
+- Enforce permissions.
+- Protect API secrets.
+- Apply appropriate rate limits.
+
+Use shared backend utilities where possible.
+
+Do not create one Edge Function for every trivial operation.
+
+Long-running execution
+
+Supabase Edge Functions should not be treated as unlimited-duration persistent workers.
+
+For long-running tasks:
+
+- Use durable task records.
+- Use a suitable queue or resumable execution architecture.
+- Persist execution checkpoints.
+- Separate task initiation from task continuation where necessary.
+- Handle function timeouts.
+- Ensure retries do not duplicate completed operations.
+- Preserve task ownership.
+- Resume from verified checkpoints.
+
+If an external execution worker is required, design it as an optional or necessary execution component according to the actual infrastructure. Do not pretend that a Supabase Edge Function provides a persistent terminal or unlimited background execution.
+
+---
+
+11. SUPABASE DATABASE DESIGN
+
+Inspect existing schema first.
+
+Reuse existing tables wherever possible.
+
+Add or modify database structures only when required.
+
+The system should support these logical entities:
+
+Conversations
+
+- Conversation ID.
+- User ID.
+- Title.
+- Created timestamp.
+- Updated timestamp.
+
+Messages
+
+- Message ID.
+- Conversation ID.
+- User ID.
+- Role.
+- Content.
+- Message type.
+- Task ID where applicable.
+- Metadata.
+- Created timestamp.
+
+Tasks
+
+- Task ID.
+- User ID.
+- Conversation ID.
+- Original request.
+- Execution status.
+- Current execution checkpoint.
+- Result summary.
+- Error information.
+- Created timestamp.
+- Updated timestamp.
+- Completed timestamp.
+
+Execution events
+
+- Event ID.
+- Task ID.
+- User ID.
+- Event type.
+- Tool or agent identifier.
+- Execution status.
+- Structured payload.
+- Evidence reference.
+- Created timestamp.
+
+Achievements
+
+- Achievement ID.
+- Task ID.
+- User ID.
+- Achievement category.
+- Achievement title.
+- Summary content.
+- Supporting event references.
+- Verification status.
+- Message ID.
+- Created timestamp.
+
+Task checkpoints
+
+- Checkpoint ID.
+- Task ID.
+- Checkpoint data.
+- Execution progress metadata.
+- Created timestamp.
+
+Tool executions
+
+- Execution ID.
+- Task ID.
+- Tool identifier.
+- Input metadata.
+- Output metadata.
+- Execution status.
+- Error details.
+- Start timestamp.
+- Completion timestamp.
+
+These are logical data requirements, not instructions to create duplicate tables if equivalent structures already exist.
+
+Database integrity
+
+- Use foreign keys.
+- Add appropriate indexes.
+- Prevent duplicate achievement records.
+- Maintain task ownership.
+- Keep execution history persistent.
+- Use transactions for related database changes.
+- Avoid storing unnecessary large payloads in PostgreSQL.
+- Store large artifacts in Supabase Storage where appropriate.
+
+---
+
+12. SUPABASE REALTIME INTEGRATION
+
+Use Supabase Realtime to synchronize ongoing task updates with the frontend.
+
+The frontend should receive new user-facing messages as soon as they are persisted.
+
+It should also receive relevant task status changes.
+
+Expected flow
+
+1. User sends a message.
+2. Frontend calls the appropriate Edge Function.
+3. Backend creates the task and initializes execution.
+4. Frontend subscribes to the relevant conversation/task updates.
+5. AI executes the task.
+6. An achievement is detected.
+7. Gemini generates a progress summary.
+8. Backend persists the AI message.
+9. Supabase Realtime delivers the message.
+10. Frontend renders the new message.
+11. AI continues execution.
+12. The process repeats until completion.
+
+Important
+
+Do not make the browser responsible for deciding whether an achievement occurred.
+
+Achievement detection and verification must happen server-side.
+
+Realtime must not be treated as the only source of truth.
+
+On reconnection:
+
+- Fetch persisted messages.
+- Fetch current task status.
+- Restore the conversation.
+- Avoid rendering duplicate messages.
+- Continue listening for new updates.
+
+Use stable message IDs and event IDs.
+
+---
+
+13. FRONTEND — CHAT-FIRST RESPONSE EXPERIENCE
+
+The chat interface must remain the primary application experience.
+
+Do not create a separate activity dashboard.
+
+Do not introduce a permanent logs panel.
+
+Do not add a mandatory task checklist.
+
+Do not show predefined future workflow steps.
+
+Main interface
+
+The user should see:
+
+- Normal user messages.
+- Normal AI messages.
+- Meaningful progress summaries.
+- Relevant result cards or attachments.
+- Approval requests when necessary.
+- Final AI responses.
+
+All progress summaries must look and behave like normal AI chat messages.
+
+Message rendering
+
+Support:
+
+- Markdown.
+- Headings.
+- Paragraphs.
+- Bullet lists.
+- Numbered lists.
+- Inline code.
+- Code blocks.
+- Tables.
+- Links.
+- Relevant metrics.
+- File attachments.
+- Structured result cards.
+
+Use existing message components wherever possible.
+
+Do not create unnecessary visual components for every achievement type.
+
+Active task indicator
+
+A subtle working indicator is acceptable while the AI is actively executing.
+
+However:
+
+- Do not show a list of future steps.
+- Do not show a conventional activity timeline.
+- Do not display raw logs.
+- Do not display lengthy technical traces.
+- Do not show repetitive status messages.
+
+The actual conversational achievement messages should communicate meaningful progress.
+
+Visual design
+
+Maintain the existing application's design language.
+
+The interface should remain:
+
+- Minimal.
+- Clean.
+- Premium.
+- Readable.
+- Responsive.
+- Consistent.
+- Free from unnecessary visual clutter.
+
+Avoid excessive badges, colors, borders, icons and decorative elements.
+
+---
+
+14. REAL-TIME MESSAGE STREAMING
+
+Support appropriate streaming behaviour.
+
+Distinguish between:
+
+A. Normal response streaming
+
+For ordinary conversational requests, stream the AI response naturally when supported.
+
+B. Achievement messages
+
+For autonomous tasks, create separate conversational messages when meaningful achievements occur.
+
+Each achievement must be persisted as its own message.
+
+Do not concatenate all achievements into one giant response.
+
+C. Final response
+
+After task completion, generate and persist a separate final response.
+
+Streaming architecture
+
+Use the most reliable approach supported by the existing Gemini and Supabase integration.
+
+Possible mechanisms include:
+
+- Server-Sent Events for Edge Function streaming.
+- Supabase Realtime for persisted message delivery.
+- Database polling as a fallback where appropriate.
+
+Avoid implementing multiple overlapping streaming mechanisms without a clear reason.
+
+Ensure:
+
+- No duplicate messages.
+- No lost messages.
+- No incomplete persisted responses.
+- Proper connection cleanup.
+- Correct ordering.
+- Safe retry behaviour.
+
+---
+
+15. TOOL EXECUTION AND REAL RESULTS
+
+All progress communication must be grounded in actual tool results.
+
+Examples:
+
+Web research
+
+Do not say sources were found until actual source results are available.
+
+File operations
+
+Do not say a file was modified until the file operation succeeds.
+
+Code changes
+
+Do not claim a bug is fixed until the modification is successfully applied.
+
+Testing
+
+Do not report tests as passed until actual test results confirm success.
+
+Terminal
+
+Do not fabricate terminal output.
+
+Deployment
+
+Do not report deployment success until the deployment provider confirms success and the relevant verification is completed.
+
+Metrics
+
+Only report metrics obtained from real data.
+
+When an operation is partially completed, communicate partial completion accurately.
+
+When a tool fails, record the actual error and allow the orchestrator to attempt recovery where safe.
+
+---
+
+16. ERROR HANDLING AND SELF-RECOVERY
+
+Implement intelligent error handling.
+
+The AI should:
+
+1. Detect an actual failure.
+2. Capture the relevant error.
+3. Identify the likely cause.
+4. Determine whether recovery is safe.
+5. Attempt recovery when appropriate.
+6. Verify the result.
+7. Communicate the outcome.
+
+Example:
+
+Dependency installation failed
+
+"The dependency installation encountered a version conflict. I've identified the incompatible package versions and am checking a compatible resolution before continuing."
+
+After successful recovery:
+
+"Dependency conflict resolved. Installation completed successfully, and the project is ready for the next verification step."
+
+If recovery fails:
+
+"Unable to resolve the dependency conflict automatically. The project files remain unchanged for this operation, and the conflicting packages have been identified."
+
+Do not repeatedly retry permanent errors.
+
+Use bounded retries, appropriate backoff and idempotent execution.
+
+Never hide important failures.
+
+---
+
+17. HUMAN APPROVAL AND EXECUTION SAFETY
+
+Support different autonomy levels.
+
+Level 1 — Research
+
+The AI can research and analyze without modifying user resources.
+
+Level 2 — Recommendations
+
+The AI can prepare recommendations and implementation plans.
+
+Level 3 — Code modifications
+
+The AI can modify authorized project files.
+
+Level 4 — Testing and verification
+
+The AI can execute authorized tests and builds.
+
+Level 5 — Deployment
+
+The AI can deploy only when the relevant permissions and authorization are available.
+
+Require confirmation for sensitive or destructive operations where appropriate.
+
+Examples:
+
+- Deleting important data.
+- Overwriting critical resources.
+- Modifying production databases.
+- Deploying to production without standing authorization.
+- Performing irreversible operations.
+- Using external credentials or services.
+
+Do not repeatedly ask for approval for actions already covered by explicit user authorization.
+
+Show approval requests as normal conversational AI messages with clear action details.
+
+---
+
+18. TASK CONTINUITY AND PERSISTENCE
+
+Tasks must survive frontend refreshes and temporary connection interruptions.
+
+Implement:
+
+- Persistent task records.
+- Persistent achievement messages.
+- Persistent final responses.
+- Execution checkpoints.
+- Task ownership.
+- Resumable task handling.
+- Cancellation.
+- Duplicate execution prevention.
+- Reconnection handling.
+
+When a user reopens a conversation, restore its previous messages and relevant task state.
+
+If a task is still running, show its actual status.
+
+Do not restart completed operations unnecessarily.
+
+Do not assume a task is complete merely because the browser disconnected.
+
+---
+
+19. FINAL RESPONSE GENERATION
+
+When the task completes, the AI must produce a final answer based on the complete execution record.
+
+The final response should be more comprehensive than individual progress updates.
+
+Its structure should adapt to the task.
+
+For engineering tasks, include relevant information such as:
+
+- What was requested.
+- What was accomplished.
+- Files created or modified.
+- Errors resolved.
+- Tests performed.
+- Build status.
+- Deployment status.
+- Remaining issues.
+- Important limitations.
+
+For research tasks:
+
+- Research objective.
+- Sources consulted.
+- Findings.
+- Evidence.
+- Conclusions.
+- Recommendations.
+
+For SEO tasks:
+
+- Audit coverage.
+- Issues found.
+- Severity.
+- Corrections applied.
+- Remaining issues.
+- Relevant metrics.
+
+Do not force every final response into the same template.
+
+Only include sections relevant to the actual task.
+
+---
+
+20. INTERNAL EXECUTION VISIBILITY
+
+The product may retain detailed technical execution records for debugging, administration and optional inspection.
+
+However, these records must remain separate from normal conversational responses.
+
+If the existing application already has a terminal, execution viewer or diagnostic panel, preserve it.
+
+Detailed logs may be accessible through explicit user interaction where appropriate.
+
+Do not make detailed logs the default communication interface.
+
+Never expose:
+
+- API keys.
+- Authentication tokens.
+- Secrets.
+- Private reasoning.
+- Sensitive internal prompts.
+- Unnecessary system metadata.
+
+---
+
+21. SECURITY AND SUPABASE RLS
+
+Implement secure multi-user isolation.
+
+Requirements
+
+- Validate Supabase authentication.
+- Enforce RLS on user-owned tables.
+- Verify conversation ownership.
+- Verify task ownership.
+- Verify message ownership.
+- Prevent cross-user task access.
+- Protect Edge Function endpoints.
+- Keep Gemini API keys server-side.
+- Never expose service-role keys to the browser.
+- Never store secrets in frontend state.
+- Validate user inputs.
+- Validate tool arguments.
+- Sanitize untrusted external content.
+- Apply suitable rate limits.
+- Prevent unauthorized execution.
+- Protect file operations.
+- Maintain secure storage access.
+
+Use the service role only inside trusted server-side environments and only where required.
+
+Do not bypass RLS unnecessarily.
+
+---
+
+22. PERFORMANCE AND COST OPTIMIZATION
+
+The achievement communication system must be efficient.
+
+Avoid unnecessary Gemini requests.
+
+Use the following approach:
+
+- Detect achievements from structured execution results first.
+- Generate summaries only for meaningful achievements.
+- Combine closely related small events.
+- Avoid duplicate summarization.
+- Avoid repeated full conversation context when a compact task context is sufficient.
+- Use appropriate model selection.
+- Limit unnecessary output tokens.
+- Use structured response formats where useful.
+- Persist generated summaries.
+- Reuse verified execution data.
+
+Do not call Gemini separately for every terminal command, file read or minor internal operation.
+
+Do not sacrifice correctness or meaningful communication merely to reduce model calls.
+
+---
+
+23. OBSERVABILITY AND DIAGNOSTICS
+
+Maintain sufficient backend observability for engineering and debugging.
+
+Track:
+
+- Task execution status.
+- Function execution failures.
+- Gemini API failures.
+- Tool execution failures.
+- Realtime delivery problems.
+- Duplicate event attempts.
+- Message persistence failures.
+- Task duration.
+- Retry attempts.
+- Recovery outcomes.
+
+Keep internal diagnostic events separate from user-facing messages.
+
+Ensure diagnostic records do not contain secrets or sensitive user data unnecessarily.
+
+---
+
+24. IMPLEMENTATION REQUIREMENTS
+
+Follow this implementation order.
+
+Phase 1 — Architecture audit
+
+Inspect the existing frontend, backend, Supabase schema, Edge Functions, Gemini integration and current chat flow.
+
+Identify reusable functionality and missing components.
+
+Phase 2 — Backend orchestration
+
+Implement or upgrade the task orchestrator, task lifecycle, execution events and checkpoint handling.
+
+Phase 3 — Achievement intelligence
+
+Implement achievement detection, deduplication, evidence validation and dynamic progress summarization.
+
+Phase 4 — Gemini integration
+
+Integrate the response-generation layer with the existing Gemini API through Supabase Edge Functions.
+
+Phase 5 — Database integration
+
+Implement the necessary schema changes, relationships, indexes and RLS policies.
+
+Preserve existing user data.
+
+Phase 6 — Realtime integration
+
+Connect persisted AI achievement messages and final responses to the frontend through Supabase Realtime.
+
+Phase 7 — Frontend integration
+
+Upgrade the existing Chat-First Copilot message flow to display achievement summaries as normal AI chat messages.
+
+Phase 8 — Error handling and continuity
+
+Implement recovery, retry, cancellation, persistence and reconnection.
+
+Phase 9 — Testing
+
+Test the complete system using actual backend execution.
+
+Phase 10 — Optimization
+
+Remove duplicate functionality, unnecessary requests and redundant UI elements.
+
+---
+
+25. ACCEPTANCE TESTS
+
+The implementation is not complete until the following scenarios work.
+
+Test 1 — Simple question
+
+User asks a normal question.
+
+Expected:
+
+- AI answers normally.
+- No artificial task-progress messages.
+
+Test 2 — Research task
+
+User requests research across multiple sources.
+
+Expected:
+
+- AI starts research.
+- Meaningful research achievements appear as individual chat messages.
+- AI continues automatically.
+- Final response contains actual findings and sources.
+
+Test 3 — Website audit
+
+User requests a full website audit.
+
+Expected:
+
+- Website discovery and analysis happen through real execution.
+- Completed achievements are communicated naturally.
+- No predefined step list appears.
+- Final report reflects actual audit results.
+
+Test 4 — Code fixing
+
+User asks AI to fix project errors.
+
+Expected:
+
+- AI inspects source code.
+- Identifies actual issues.
+- Implements changes.
+- Reports meaningful corrections.
+- Runs real verification.
+- Reports remaining problems honestly.
+
+Test 5 — Firebase deployment
+
+User requests an authorized deployment.
+
+Expected:
+
+- AI prepares the build.
+- Executes actual deployment operations.
+- Communicates meaningful milestones.
+- Verifies the deployed result.
+- Reports actual deployment status.
+
+Test 6 — Long-running task
+
+User requests a complex task requiring many operations.
+
+Expected:
+
+- AI continues execution without requiring repeated user messages.
+- Meaningful summaries appear during execution.
+- No excessive updates.
+- Task state persists.
+- Reconnection restores the correct state.
+
+Test 7 — Execution failure
+
+A tool or operation fails.
+
+Expected:
+
+- Actual error is captured.
+- AI attempts safe recovery.
+- User receives a concise explanation when meaningful.
+- Final result accurately reflects success or failure.
+
+Test 8 — Realtime and duplicate prevention
+
+Expected:
+
+- Messages appear without refreshing the page.
+- Messages remain after refresh.
+- Reconnection does not create duplicates.
+- Correct conversation ordering is maintained.
+
+Test 9 — Multi-user isolation
+
+Expected:
+
+- Users cannot access another user's conversations, tasks, achievements or execution records.
+- RLS and backend authorization are enforced.
+
+Test 10 — No artificial progress
+
+Expected:
+
+- No fabricated achievements.
+- No fake terminal output.
+- No fake tool results.
+- No hardcoded success messages.
+- No artificial percentage-based progress.
+- No claims of completion without verification.
+
+---
+
+26. FINAL IMPLEMENTATION RULES
+
+1. Work with the existing codebase.
+2. Use Supabase as the backend.
+3. Use Gemini through Supabase Edge Functions.
+4. Preserve existing frontend architecture.
+5. Preserve existing working integrations.
+6. Do not migrate to Firebase.
+7. Do not create a separate application.
+8. Do not replace real functionality with mock data.
+9. Do not expose private chain-of-thought.
+10. Do not use conventional logs as the primary chat experience.
+11. Do not display future workflow steps.
+12. Do not generate unnecessary progress messages.
+13. Generate dynamic-length summaries based on actual achievements.
+14. Persist all important conversational updates.
+15. Use Supabase Realtime for reliable message synchronization.
+16. Make long-running tasks resumable where supported.
+17. Keep the architecture modular and maintainable.
+18. Verify all changes with actual tests.
+
+27. FINAL DELIVERY
+
+After implementation:
+
+- Provide a summary of the existing architecture inspected.
+- List the frontend components modified.
+- List the Supabase Edge Functions created or modified.
+- List database migrations.
+- Explain RLS changes.
+- Explain Gemini integration changes.
+- Explain achievement detection and response generation.
+- Explain Realtime message delivery.
+- Report actual tests and their results.
+- Identify incomplete features and infrastructure dependencies.
+- Provide any required environment configuration.
+- Confirm that existing functionality has been preserved.
+
+Do not report an item as implemented unless it has actually been implemented and verified.
+
+FINAL PRODUCT VISION
+
+Build an autonomous Chat-First Copilot that works independently, uses real tools, achieves meaningful results and communicates naturally throughout execution.
+
+The user should experience a conversation with an intelligent working agent.
+
+The AI should not narrate every action.
+
+It should not display a conventional task tracker.
+
+It should not flood the conversation with one-line logs.
+
+Instead, it should deliver concise but informative, context-aware achievement summaries whenever meaningful progress occurs, continue working autonomously and provide a complete final response when finished.
+
+The conversation is the primary interface. Achievement-based communication is the primary progress system. Supabase is the backend. Gemini is the AI intelligence layer.

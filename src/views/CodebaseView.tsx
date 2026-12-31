@@ -10,7 +10,6 @@ import {
   Upload,
 } from 'lucide-react';
 import { useWorkspace } from '../lib/workspaceContext';
-import { getAuthToken } from '../lib/firebase';
 import { buildMarkdownReport, computeSimpleDiff, downloadBlob } from '../lib/utils';
 import type { WorkspaceFile } from '../types';
 
@@ -164,9 +163,9 @@ export const CodebaseManagerView: React.FC = () => {
 
   const handleSyncToSandbox = async () => {
     setSyncMsg('');
-    const token = await getAuthToken();
+    const token: string | null = null;
     if (!token) {
-      setError('Sign in with Google to sync workspace files into your isolated sandbox terminal.');
+      setError('No auth provider is configured for sandbox file syncing.');
       return;
     }
     try {

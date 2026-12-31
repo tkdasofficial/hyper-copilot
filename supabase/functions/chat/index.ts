@@ -1,7 +1,9 @@
-// Hyper Copilot — Supabase Edge Function for free-tier Gemini AI chat
+// Hyper Copilot — Supabase Edge Function for Gemini AI Orchestration & Response Generation
+// Supports: chat | summarize_achievement | final_report | explain_error
 // Reads GEMINI_API_KEY strictly from Supabase Secrets (Deno.env). Never exposes keys.
 
 type ModelTier = 'fast' | 'general' | 'deep';
+type EdgeAction = 'chat' | 'summarize_achievement' | 'final_report' | 'explain_error';
 
 interface HistoryMessage {
   role: 'user' | 'assistant';
@@ -16,12 +18,23 @@ interface ProjectContext {
   lastHealthScore?: number | null;
 }
 
+interface AchievementSummaryInput {
+  category: string;
+  title: string;
+  complexity: string;
+  styleInstruction: string;
+  metrics: Record<string, string | number>;
+  evidence: Record<string, unknown>;
+}
+
 interface ChatRequestPayload {
+  action: EdgeAction;
   prompt: string;
   history?: HistoryMessage[];
   systemInstruction?: string;
   projectContext?: ProjectContext;
   toolContext?: string;
+  achievement?: AchievementSummaryInput;
   tier?: ModelTier;
   useSearchGrounding?: boolean;
   useMapsGrounding?: boolean;
@@ -45,7 +58,7 @@ const REQUEST_TIMEOUT_MS = 45_000;
 
 // Free-tier (0-cost) model routing:
 // - gemini-helium: strongest reliable free-tier model with thinking_level + grounding
-// - gemini-3.5-flash-lite: ultra-fast, lowest-cost fallback
+// - gemini-3.5-flash-lite: ultra-fast, lowest-cost model for summaries and fallback
 const FREE_TIER_CANDIDATES: Record<ModelTier, ModelAttempt[]> = {
   fast: [
     { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' },
@@ -63,7 +76,7 @@ const FREE_TIER_CANDIDATES: Record<ModelTier, ModelAttempt[]> = {
 
 // Lightweight per-isolate rate limiter to protect free-tier quota
 const ipBuckets = new Map<string, { count: number; resetAt: number }>();
-const RATE_LIMIT_MAX = 40;
+const RATE_LIMIT_MAX = 60;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
 function checkRateLimit(req: Request): boolean {
@@ -102,14 +115,28 @@ function parseRequestPayload(raw: unknown): { ok: true; data: ChatRequestPayload
     return { ok: false, error: 'Request body must be a JSON object.' };
   }
   const obj = raw as Record<string, unknown>;
+  const actionRaw = obj.action;
+  const action: EdgeAction =
+    actionRaw === 'summarize_achievement' ||
+    actionRaw === 'final_report' ||
+    actionRaw === 'explain_error'
+      ? actionRaw
+      : 'chat';
+
   const prompt = sanitizeText(obj.prompt, 8000);
-  if (!prompt) {
+  if (!prompt && action !== 'summarize_achievement') {
     return { ok: false, error: 'A non-empty prompt is required.' };
   }
 
   const tierRaw = obj.tier;
+  const defaultTier: ModelTier =
+    action === 'summarize_achievement' || action === 'explain_error'
+      ? 'fast'
+      : action === 'final_report'
+        ? 'general'
+        : 'general';
   const tier: ModelTier =
-    tierRaw === 'fast' || tierRaw === 'general' || tierRaw === 'deep' ? tierRaw : 'general';
+    tierRaw === 'fast' || tierRaw === 'general' || tierRaw === 'deep' ? tierRaw : defaultTier;
 
   const history: HistoryMessage[] = [];
   if (Array.isArray(obj.history)) {
@@ -141,6 +168,29 @@ function parseRequestPayload(raw: unknown): { ok: true; data: ChatRequestPayload
     };
   }
 
+  let achievement: AchievementSummaryInput | undefined;
+  if (obj.achievement && typeof obj.achievement === 'object' && !Array.isArray(obj.achievement)) {
+    const a = obj.achievement as Record<string, unknown>;
+    const rawMetrics = (a.metrics && typeof a.metrics === 'object' ? a.metrics : {}) as Record<string, unknown>;
+    const metrics: Record<string, string | number> = {};
+    for (const [k, v] of Object.entries(rawMetrics).slice(0, 16)) {
+      if (typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) {
+        metrics[k.slice(0, 60)] = typeof v === 'string' ? v.slice(0, 200) : v;
+      }
+    }
+    const evidence = (a.evidence && typeof a.evidence === 'object' && !Array.isArray(a.evidence)
+      ? a.evidence
+      : {}) as Record<string, unknown>;
+    achievement = {
+      category: sanitizeText(a.category, 60) || 'general',
+      title: sanitizeText(a.title, 200) || 'Milestone completed',
+      complexity: sanitizeText(a.complexity, 40) || 'normal',
+      styleInstruction: sanitizeText(a.styleInstruction, 300) || 'Write 2–3 concise sentences.',
+      metrics,
+      evidence,
+    };
+  }
+
   let location: { latitude: number; longitude: number } | undefined;
   if (obj.location && typeof obj.location === 'object' && !Array.isArray(obj.location)) {
     const loc = obj.location as Record<string, unknown>;
@@ -154,11 +204,13 @@ function parseRequestPayload(raw: unknown): { ok: true; data: ChatRequestPayload
   return {
     ok: true,
     data: {
-      prompt,
+      action,
+      prompt: prompt || (achievement ? achievement.title : 'Task update'),
       history,
       systemInstruction: sanitizeText(obj.systemInstruction, 6000) || undefined,
       projectContext,
-      toolContext: sanitizeText(obj.toolContext, 24000) || undefined,
+      toolContext: sanitizeText(obj.toolContext, 28000) || undefined,
+      achievement,
       tier,
       useSearchGrounding: obj.useSearchGrounding === true,
       useMapsGrounding: obj.useMapsGrounding === true,
@@ -171,6 +223,24 @@ function buildSystemInstruction(payload: ChatRequestPayload): string {
   if (payload.systemInstruction) {
     return payload.systemInstruction;
   }
+
+  if (payload.action === 'summarize_achievement') {
+    return `You are Hyper Copilot communicating a single verified milestone inside an ongoing chat conversation.
+Rules:
+- Report ONLY what is verified in the provided metrics and evidence. NEVER invent numbers, search volumes, fixes, or future claims.
+- ${payload.achievement?.styleInstruction || 'Write 2–3 natural sentences summarizing the achievement.'}
+- Do NOT write a generic greeting, do NOT include internal system states/IDs/JSON keys, and do NOT list future workflow checklists.
+- Keep tone calm, direct, informative, and conversational. Use concise bullets only when metrics or issue counts benefit from scannability.`;
+  }
+
+  if (payload.action === 'explain_error') {
+    return `You are Hyper Copilot honestly reporting an execution failure or recovery outcome.
+Rules:
+- Explain what happened in 2–3 plain, clear sentences based strictly on the provided error evidence.
+- Never claim something succeeded if it failed. Never expose secrets, stack traces, or internal system IDs.
+- Briefly note whether recovery succeeded or what the user can try next.`;
+  }
+
   const pc = payload.projectContext;
   const ctxLines = [
     `Project Name: ${pc?.name || 'Active Project'}`,
@@ -182,6 +252,20 @@ function buildSystemInstruction(payload: ChatRequestPayload): string {
       : '',
   ].filter(Boolean);
 
+  if (payload.action === 'final_report') {
+    return `You are Hyper Copilot delivering the final report after completing an autonomous multi-stage task.
+
+Context:
+${ctxLines.join('\n')}
+
+Rules:
+- Synthesize ALL verified live evidence gathered during the task into a clear, comprehensive final answer.
+- Adapt headings and structure to the actual task (SEO audit, domain diagnostics, codebase inspection, research, or engineering). Only include sections supported by actual evidence.
+- NEVER invent metrics, search volumes, CPC, traffic numbers, files modified, tests passed, or deployments that did not happen.
+- Clearly label heuristic scores as Hyper Copilot heuristic estimates, and clearly note any failed checks, limitations, or items requiring explicit human approval.
+- Do NOT expose internal chain-of-thought or system event IDs.`;
+  }
+
   return `You are Hyper Copilot, a senior autonomous website intelligence, SEO research, and full-stack engineering agent.
 
 Context:
@@ -189,14 +273,26 @@ ${ctxLines.join('\n')}
 
 Operating Rules:
 1. Be honest and evidence-backed. NEVER invent search volume, keyword difficulty, CPC, traffic numbers, or official Google ranking scores. Clearly label heuristic scores and model-generated estimates.
-2. When live tool output (website crawl, DNS/TLS diagnostics, or GitHub repo inspection) is provided in the prompt, base your answer strictly on that actual output.
+2. When live tool output (website crawl, DNS/TLS diagnostics, or GitHub repo inspection) is provided, base your answer strictly on that actual output.
 3. Require explicit user approval before recommending destructive edits, production deployments, DNS changes, or credential operations.
-4. Format responses clearly with concise Markdown headings, bullet lists, tables, and fenced code blocks when helpful.`;
+4. Format responses clearly with concise Markdown headings, bullet lists, tables, and fenced code blocks when helpful. Never expose internal chain-of-thought.`;
 }
 
 function buildInputText(payload: ChatRequestPayload): string {
+  if (payload.action === 'summarize_achievement' && payload.achievement) {
+    const evText = JSON.stringify(payload.achievement.evidence).slice(0, 6000);
+    const metricsText = JSON.stringify(payload.achievement.metrics);
+    return `User Task: ${payload.prompt}
+Completed Achievement: ${payload.achievement.title}
+Category: ${payload.achievement.category}
+Verified Metrics: ${metricsText}
+Verified Evidence: ${evText}
+
+Write the conversational achievement message now.`;
+  }
+
   const parts: string[] = [];
-  if (payload.history && payload.history.length > 0) {
+  if (payload.history && payload.history.length > 0 && payload.action === 'chat') {
     const historySnippet = payload.history
       .slice(-10)
       .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content.slice(0, 1200)}`)
@@ -391,15 +487,17 @@ Deno.serve(async (req: Request) => {
 
   // Google Maps and Google Search cannot be combined in the same interaction call.
   const tools: Array<Record<string, unknown>> = [];
-  if (payload.useMapsGrounding) {
-    const mapsTool: Record<string, unknown> = { type: 'google_maps' };
-    if (payload.location) {
-      mapsTool.latitude = payload.location.latitude;
-      mapsTool.longitude = payload.location.longitude;
+  if (payload.action === 'chat' || payload.action === 'final_report') {
+    if (payload.useMapsGrounding) {
+      const mapsTool: Record<string, unknown> = { type: 'google_maps' };
+      if (payload.location) {
+        mapsTool.latitude = payload.location.latitude;
+        mapsTool.longitude = payload.location.longitude;
+      }
+      tools.push(mapsTool);
+    } else if (payload.useSearchGrounding) {
+      tools.push({ type: 'google_search' });
     }
-    tools.push(mapsTool);
-  } else if (payload.useSearchGrounding) {
-    tools.push({ type: 'google_search' });
   }
 
   const candidates = FREE_TIER_CANDIDATES[tier];
@@ -429,12 +527,13 @@ Deno.serve(async (req: Request) => {
     if (result.ok) {
       const rawReply = extractOutputText(result.data);
       const reply = rawReply
-        ? fallbackNote
+        ? fallbackNote && payload.action !== 'summarize_achievement'
           ? `> ${fallbackNote}\n\n${rawReply}`
           : rawReply
         : 'The model completed the request but returned no text output.';
       const sources = extractGroundedSources(result.data);
       return jsonResponse({
+        action: payload.action,
         reply,
         modelUsed: attempt.model,
         tier,

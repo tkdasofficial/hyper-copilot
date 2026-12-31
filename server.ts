@@ -23,6 +23,11 @@ import {
   runSupabaseAgentChat,
 } from './server/supabaseChat.ts';
 import {
+  cancelAutonomousTask,
+  getAutonomousTask,
+  runAutonomousOrchestration,
+} from './server/autonomousOrchestrator.ts';
+import {
   cancelSandboxExecution,
   getPythonBridgeScript,
   runSandboxCommand,
@@ -30,11 +35,28 @@ import {
 } from './server/sandboxRunner.ts';
 import { isSecretFilePath } from './server/seoAudit.ts';
 import { encryptSecret, isVaultConfigured } from './server/vault.ts';
+import {
+  deleteStoredArchive,
+  extractAndStoreZip,
+  getStoredArchive,
+  MAX_ZIP_UPLOAD_BYTES,
+  readArchiveFile,
+  toArchiveSummary,
+} from './server/zipService.ts';
+import { processUploadedFile } from './server/fileProcessor.ts';
 import { PUBLIC_CONFIG } from './supabase/config/index.ts';
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '6mb' }));
+const defaultJsonParser = express.json({ limit: '6mb' });
+app.use((req, res, next) => {
+  // Large file/ZIP upload routes mount their own 22mb JSON parser
+  if (req.path === '/api/zip/extract' || req.path === '/api/files/process') {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 
 // Simple per-IP in-memory rate limiter for public research routes
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -143,6 +165,7 @@ const chatSchema = z.object({
   location: z
     .object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) })
     .optional(),
+  archiveId: z.string().min(1).max(128).optional(),
 });
 
 app.post('/api/agent/chat', optionalAuth, rateLimit(25), async (req: AuthedRequest, res) => {
@@ -170,12 +193,92 @@ app.post('/api/agent/chat', optionalAuth, rateLimit(25), async (req: AuthedReque
       : await runSupabaseAgentChat({
           ...parsed.data,
           tier: parsed.data.tier as ModelTier | undefined,
+          ownerId: req.user?.uid || 'public-preview',
         });
     res.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Agent request failed.';
     res.status(502).json({ error: message });
   }
+});
+
+// Autonomous Achievement-Based Streaming Orchestrator (SSE)
+app.post('/api/agent/stream', optionalAuth, rateLimit(25), async (req: AuthedRequest, res) => {
+  const parsed = chatSchema.extend({
+    conversationId: z.string().min(1).max(128).optional(),
+    taskId: z.string().min(1).max(128).optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid autonomous agent payload.' });
+    return;
+  }
+  if (!isGeminiConfigured() && !isSupabaseChatConfigured()) {
+    res.status(503).json({ error: 'AI chat is not configured on the server.' });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  let closed = false;
+  req.on('close', () => {
+    closed = true;
+  });
+
+  const emitter = {
+    send: (event: string, data: unknown) => {
+      if (closed || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    },
+    isClosed: () => closed || res.writableEnded,
+  };
+
+  try {
+    await runAutonomousOrchestration({
+      ...parsed.data,
+      tier: parsed.data.tier as ModelTier | undefined,
+      ownerId: req.user?.uid || 'public-preview',
+      isAuthenticated: Boolean(req.user?.uid),
+      projectId: parsed.data.projectId || 'default',
+      conversationId: parsed.data.conversationId || 'default',
+      taskId: parsed.data.taskId,
+      emitter,
+    });
+  } catch (err) {
+    emitter.send('error', {
+      message: err instanceof Error ? err.message : 'Autonomous task failed.',
+    });
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
+});
+
+// Durable task status lookup (strictly owner-scoped)
+app.get('/api/agent/tasks/:taskId', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const task = getAutonomousTask(String(req.params.taskId || ''), ownerId);
+  if (!task) {
+    res.status(404).json({ error: 'Task not found.' });
+    return;
+  }
+  res.json(task);
+});
+
+// Cancel an active autonomous task (strictly owner-scoped)
+app.post('/api/agent/cancel', optionalAuth, (req: AuthedRequest, res) => {
+  const schema = z.object({ taskId: z.string().min(1).max(128) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid taskId.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const cancelled = cancelAutonomousTask(parsed.data.taskId, ownerId);
+  res.json({ cancelled });
 });
 
 // Grounded SERP / Keyword / Competitor research using Gemini + Search (or Maps) grounding
@@ -430,6 +533,110 @@ app.post('/api/vault/encrypt', requireAuth, (req: AuthedRequest, res) => {
   }
 });
 
+// Backend ZIP extraction, safe file reading, and owner-scoped archive management
+const zipUploadSchema = z.object({
+  filename: z.string().min(1).max(180).default('archive.zip'),
+  dataBase64: z.string().min(4).max(Math.ceil((MAX_ZIP_UPLOAD_BYTES * 4) / 3) + 128),
+});
+
+app.post(
+  '/api/zip/extract',
+  express.json({ limit: '22mb' }),
+  optionalAuth,
+  rateLimit(20),
+  async (req: AuthedRequest, res) => {
+    const parsed = zipUploadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a valid ZIP file payload (max 15 MB).' });
+      return;
+    }
+    try {
+      const cleanedBase64 = parsed.data.dataBase64.replace(/^data:[^;]+;base64,/, '');
+      const buffer = Buffer.from(cleanedBase64, 'base64');
+      if (buffer.byteLength === 0) {
+        res.status(400).json({ error: 'Uploaded ZIP data is empty.' });
+        return;
+      }
+      const ownerId = req.user?.uid || 'public-preview';
+      const stored = await extractAndStoreZip(buffer, parsed.data.filename, ownerId);
+      res.json(toArchiveSummary(stored));
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Could not extract the ZIP archive.',
+      });
+    }
+  },
+);
+
+// Unified file upload processor (routes to Supabase file-processor Edge Function with local fallback)
+const fileProcessSchema = z.object({
+  filename: z.string().min(1).max(180),
+  mimeType: z.string().max(120).optional(),
+  action: z
+    .enum(['auto', 'upload_and_analyze', 'extract_zip', 'inspect_code', 'parse_data', 'summarize'])
+    .optional(),
+  dataBase64: z.string().max(Math.ceil((MAX_ZIP_UPLOAD_BYTES * 4) / 3) + 256).optional(),
+  textContent: z.string().max(2 * 1024 * 1024).optional(),
+  persistToStorage: z.boolean().optional(),
+});
+
+app.post(
+  '/api/files/process',
+  express.json({ limit: '22mb' }),
+  optionalAuth,
+  rateLimit(30),
+  async (req: AuthedRequest, res) => {
+    const parsed = fileProcessSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a valid file upload payload (max 15 MB).' });
+      return;
+    }
+    try {
+      const ownerId = req.user?.uid || 'public-preview';
+      const result = await processUploadedFile({
+        ...parsed.data,
+        ownerId,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'File upload processing failed.',
+      });
+    }
+  },
+);
+
+app.get('/api/zip/:archiveId/files', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const stored = getStoredArchive(String(req.params.archiveId || ''), ownerId);
+  if (!stored) {
+    res.status(404).json({ error: 'ZIP archive not found or expired.' });
+    return;
+  }
+  res.json(toArchiveSummary(stored));
+});
+
+app.get('/api/zip/:archiveId/file', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!filePath) {
+    res.status(400).json({ error: 'Provide a relative file path.' });
+    return;
+  }
+  const file = readArchiveFile(String(req.params.archiveId || ''), filePath, ownerId);
+  if (!file) {
+    res.status(404).json({ error: 'File not found in archive.' });
+    return;
+  }
+  res.json(file);
+});
+
+app.delete('/api/zip/:archiveId', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const deleted = deleteStoredArchive(String(req.params.archiveId || ''), ownerId);
+  res.json({ deleted });
+});
+
 // Complete ZIP export (strictly excludes .env, private keys, and secrets)
 app.post('/api/export/zip', async (req, res) => {
   const schema = z.object({
@@ -446,15 +653,21 @@ app.post('/api/export/zip', async (req, res) => {
     const zip = new JSZip();
     let skipped = 0;
     for (const f of parsed.data.files) {
-      const cleanPath = f.path.replace(/^\/+/, '');
-      if (!cleanPath || cleanPath.includes('..') || isSecretFilePath(cleanPath)) {
+      const cleanPath = f.path.replace(/\\/g, '/').replace(/^\/+/, '');
+      const segments = cleanPath.split('/').filter(Boolean);
+      if (
+        !cleanPath ||
+        cleanPath.includes('\0') ||
+        segments.some((s) => s === '..' || s === '.') ||
+        isSecretFilePath(cleanPath)
+      ) {
         skipped += 1;
         continue;
       }
-      zip.file(cleanPath, f.content);
+      zip.file(segments.join('/'), f.content);
     }
     if (parsed.data.reportMarkdown) {
-      zip.file('CRAWL_AGENT_REPORT.md', parsed.data.reportMarkdown);
+      zip.file('HYPER_COPILOT_REPORT.md', parsed.data.reportMarkdown);
     }
     zip.file(
       'EXPORT_MANIFEST.json',
@@ -471,7 +684,7 @@ app.post('/api/export/zip', async (req, res) => {
       ),
     );
     const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
-    const safeName = parsed.data.projectName.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
+    const safeName = parsed.data.projectName.replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase() || 'hyper-copilot-export';
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="${safeName}.zip"`);
     res.send(buffer);

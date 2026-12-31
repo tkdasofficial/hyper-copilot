@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Check,
   Layers,
-  LogIn,
   LogOut,
   Pencil,
   PenSquare,
@@ -31,7 +30,6 @@ export const Sidebar: React.FC<{
     domainDiagnostics,
     repoMetadata,
     user,
-    signInWithGoogle,
     signOutUser,
   } = useWorkspace();
 
@@ -278,7 +276,7 @@ export const Sidebar: React.FC<{
           )}
         </div>
 
-        {/* Auth footer */}
+        {/* Workspace footer */}
         <div className="border-t border-sidebar-border/80 p-3">
           {user ? (
             <div className="flex items-center justify-between gap-2 pl-2 pr-1">
@@ -299,14 +297,10 @@ export const Sidebar: React.FC<{
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={signInWithGoogle}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-sidebar-border bg-background/70 px-4 text-[13px] font-medium text-foreground hover:bg-sidebar-accent transition-colors cursor-pointer"
-            >
-              <LogIn className="w-3.5 h-3.5 shrink-0" />
-              <span className="whitespace-nowrap">Sign in with Google</span>
-            </button>
+            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-full bg-sidebar-accent/45 text-[12px] text-muted-foreground">
+              <span className="font-medium text-foreground/85">Local workspace</span>
+              <span>Saved on device</span>
+            </div>
           )}
         </div>
       </aside>

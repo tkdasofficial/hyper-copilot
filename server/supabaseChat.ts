@@ -3,6 +3,7 @@ import { inspectPublicGitHubRepo } from './github.ts';
 import type { AgentActivityEvent, AgentRunResult } from './agentOrchestrator.ts';
 import type { GroundedSource, ModelTier } from './modelRegistry.ts';
 import { PUBLIC_CONFIG } from '../supabase/config/index.ts';
+import { buildArchiveContextForAI, getStoredArchive } from './zipService.ts';
 
 const REQUEST_TIMEOUT_MS = 50_000;
 
@@ -26,7 +27,14 @@ export function isSupabaseChatConfigured(): boolean {
   return Boolean(getSupabaseChatFunctionUrl());
 }
 
+export type SupabaseEdgeAction =
+  | 'chat'
+  | 'summarize_achievement'
+  | 'final_report'
+  | 'explain_error';
+
 export interface SupabaseChatRequest {
+  action?: SupabaseEdgeAction;
   prompt: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   systemInstruction?: string;
@@ -38,6 +46,14 @@ export interface SupabaseChatRequest {
     lastHealthScore?: number | null;
   };
   toolContext?: string;
+  achievement?: {
+    category: string;
+    title: string;
+    complexity: string;
+    styleInstruction: string;
+    metrics: Record<string, string | number>;
+    evidence: Record<string, unknown>;
+  };
   tier?: ModelTier;
   useSearchGrounding?: boolean;
   useMapsGrounding?: boolean;
@@ -143,10 +159,30 @@ export async function runSupabaseAgentChat(params: {
   useSearchGrounding?: boolean;
   useMapsGrounding?: boolean;
   location?: { latitude: number; longitude: number };
+  archiveId?: string;
+  ownerId?: string;
 }): Promise<AgentRunResult> {
   const events: AgentActivityEvent[] = [];
   const structuredArtifacts: AgentRunResult['structuredArtifacts'] = {};
   const toolSections: string[] = [];
+
+  if (params.archiveId && params.ownerId) {
+    const archive = getStoredArchive(params.archiveId, params.ownerId);
+    if (archive) {
+      const t0 = Date.now();
+      const zipCtx = buildArchiveContextForAI(archive, params.prompt);
+      toolSections.push(zipCtx.context);
+      events.push({
+        id: `evt-zip-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        tool: 'read_zip_archive',
+        label: `Read ${archive.name}`,
+        status: 'completed',
+        detail: `${zipCtx.filesReadCount}/${archive.extractedCount} files read · ${archive.analysis.framework}`,
+        durationMs: Date.now() - t0,
+      });
+    }
+  }
 
   const lowerPrompt = params.prompt.toLowerCase();
   const repoUrl = extractFirstGitHubRepoUrl(params.prompt);
@@ -272,16 +308,36 @@ export async function runSupabaseAgentChat(params: {
     }
   }
 
-  const chatRes = await callSupabaseChat({
-    prompt: params.prompt,
-    history: params.history,
-    projectContext: params.projectContext,
-    toolContext: toolSections.length > 0 ? toolSections.join('\n\n') : undefined,
-    tier: params.tier || 'general',
-    useSearchGrounding: params.useSearchGrounding,
-    useMapsGrounding: params.useMapsGrounding,
-    location: params.location,
-  });
+  let chatRes;
+  const requestedTier = params.tier || 'general';
+  try {
+    chatRes = await callSupabaseChat({
+      prompt: params.prompt,
+      history: params.history,
+      projectContext: params.projectContext,
+      toolContext: toolSections.length > 0 ? toolSections.join('\n\n') : undefined,
+      tier: requestedTier,
+      useSearchGrounding: params.useSearchGrounding,
+      useMapsGrounding: params.useMapsGrounding,
+      location: params.location,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (requestedTier !== 'fast' && /timed out|502|504|429/i.test(msg)) {
+      chatRes = await callSupabaseChat({
+        prompt: params.prompt,
+        history: params.history,
+        projectContext: params.projectContext,
+        toolContext: toolSections.length > 0 ? toolSections.join('\n\n') : undefined,
+        tier: 'fast',
+        useSearchGrounding: params.useSearchGrounding,
+        useMapsGrounding: params.useMapsGrounding,
+        location: params.location,
+      });
+    } else {
+      throw err;
+    }
+  }
 
   return {
     reply: chatRes.reply,

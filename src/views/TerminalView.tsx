@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Download, Loader2, Play, Square, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../lib/workspaceContext';
-import { getAuthToken } from '../lib/firebase';
 import { downloadTextFile, makeId } from '../lib/utils';
 
 const QUICK_COMMANDS = ['node -v', 'python3 --version', 'ls -la', 'pwd', 'date', 'uname -a'];
@@ -23,9 +22,9 @@ export const TerminalView: React.FC = () => {
     if (!cmd || running) return;
     setError('');
 
-    const token = await getAuthToken();
+    const token: string | null = null;
     if (!token) {
-      setError('Sign in with Google to run commands in your isolated project sandbox.');
+      setError('No auth provider is configured for isolated sandbox execution.');
       return;
     }
 
@@ -71,7 +70,7 @@ export const TerminalView: React.FC = () => {
 
   const handleCancel = async () => {
     if (!activeExecId) return;
-    const token = await getAuthToken();
+    const token: string | null = null;
     if (!token) return;
     await fetch('/api/terminal/cancel', {
       method: 'POST',

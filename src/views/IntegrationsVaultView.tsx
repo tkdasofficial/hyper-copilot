@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { KeyRound, Lock, Plus, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../lib/workspaceContext';
-import { getAuthToken } from '../lib/firebase';
 
 const INTEGRATIONS = [
   {
@@ -116,9 +115,9 @@ export const SecretVaultView: React.FC = () => {
       setError('Both credential label and value are required.');
       return;
     }
-    const token = await getAuthToken();
+    const token: string | null = null;
     if (!token) {
-      setError('Sign in with Google first to store encrypted credentials.');
+      setError('No auth provider is configured for encrypted cloud credential storage.');
       return;
     }
     setSaving(true);

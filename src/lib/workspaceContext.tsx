@@ -1,32 +1,4 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  getAuthToken,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-  testConnection,
-} from './firebase';
 import { makeId } from './utils';
 import type {
   AgentActivityEvent,
@@ -49,9 +21,16 @@ import type {
   WorkspaceFile,
 } from '../types';
 
+export interface WorkspaceUser {
+  uid: string;
+  email?: string | null;
+  displayName?: string | null;
+  photoURL?: string | null;
+}
+
 interface WorkspaceContextValue {
   authReady: boolean;
-  user: User | null;
+  user: WorkspaceUser | null;
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
@@ -101,6 +80,10 @@ interface WorkspaceContextValue {
     useSearchGrounding?: boolean;
     useMapsGrounding?: boolean;
     attachment?: { name: string; content: string };
+    attachmentName?: string;
+    attachmentSubtitle?: string;
+    archiveId?: string;
+    onConversationReady?: (conversationId: string) => void;
   }) => Promise<void>;
 
   // Jobs & Events
@@ -130,28 +113,52 @@ interface WorkspaceContextValue {
   deleteSecret: (id: string) => Promise<void>;
 }
 
+const STORAGE_KEYS = {
+  theme: 'ca_theme',
+  projects: 'hc_projects_v1',
+  conversations: 'hc_conversations_v1',
+} as const;
+
 const DEFAULT_PROJECT: Project = {
   id: 'workspace_default',
   ownerId: 'local',
   name: 'Primary Website',
   websiteUrl: '',
-  description: 'Default workspace — enter any public website URL or import a GitHub repository to begin.',
+  description: 'Default local workspace — attach a ZIP archive, enter any public website URL, or start chatting.',
   autonomyLevel: 2,
   crawlMaxPages: 6,
   crawlMaxDepth: 2,
   crawlDelayMs: 250,
 };
 
+function readLocalJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLocalJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [authReady] = useState(true);
+  const [user] = useState<WorkspaceUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
-      const saved = localStorage.getItem('ca_theme');
+      const saved = localStorage.getItem(STORAGE_KEYS.theme);
       return saved === 'light' ? 'light' : 'dark';
     } catch {
       return 'dark';
@@ -163,8 +170,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [serverHealth, setServerHealth] = useState<ServerHealth | null>(null);
   const [defaultModelTier, setDefaultModelTier] = useState<ModelTier>('general');
 
-  const [projects, setProjects] = useState<Project[]>([DEFAULT_PROJECT]);
-  const [activeProjectId, setActiveProjectId] = useState<string>(DEFAULT_PROJECT.id);
+  const [projects, setProjects] = useState<Project[]>(() => {
+    const saved = readLocalJson<Project[]>(STORAGE_KEYS.projects, []);
+    return Array.isArray(saved) && saved.length > 0 ? saved : [DEFAULT_PROJECT];
+  });
+  const [activeProjectId, setActiveProjectId] = useState<string>(() => {
+    const saved = readLocalJson<Project[]>(STORAGE_KEYS.projects, []);
+    return Array.isArray(saved) && saved.length > 0 ? saved[0].id : DEFAULT_PROJECT.id;
+  });
 
   const [crawlResult, setCrawlResult] = useState<CrawlResult | null>(null);
   const [audit, setAudit] = useState<AuditSummary | null>(null);
@@ -173,10 +186,17 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isDiagnosing, setIsDiagnosing] = useState(false);
   const [crawlError, setCrawlError] = useState<string | null>(null);
 
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeConversationId, setActiveConversationId] = useState<string>('');
+  const [conversations, setConversations] = useState<Conversation[]>(() => {
+    const saved = readLocalJson<Conversation[]>(STORAGE_KEYS.conversations, []);
+    return Array.isArray(saved) ? saved : [];
+  });
+  const [activeConversationId, setActiveConversationId] = useState<string>(() => {
+    const saved = readLocalJson<Conversation[]>(STORAGE_KEYS.conversations, []);
+    return Array.isArray(saved) && saved.length > 0 ? saved[0].id : '';
+  });
   const [isAgentRunning, setIsAgentRunning] = useState(false);
   const agentAbortRef = useRef<AbortController | null>(null);
+  const activeTaskIdRef = useRef<string | null>(null);
 
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [agentEvents, setAgentEvents] = useState<AgentActivityEvent[]>([]);
@@ -207,274 +227,46 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       favicon.href = theme === 'dark' ? '/icon-dark.svg' : '/icon-light.svg';
     }
     try {
-      localStorage.setItem('ca_theme', theme);
+      localStorage.setItem(STORAGE_KEYS.theme, theme);
     } catch {
       // ignore storage errors
     }
   }, [theme]);
 
+  // Persist local workspace projects and conversations
+  useEffect(() => {
+    writeLocalJson(STORAGE_KEYS.projects, projects.slice(0, 20));
+  }, [projects]);
+
+  useEffect(() => {
+    const compact = conversations.slice(0, 30).map((c) => ({
+      ...c,
+      messages: c.messages.slice(-40).map((m) => ({
+        ...m,
+        content: m.content.slice(0, 12000),
+      })),
+    }));
+    writeLocalJson(STORAGE_KEYS.conversations, compact);
+  }, [conversations]);
+
   const toggleTheme = useCallback(() => {
     setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Boot checks: Firestore connectivity test + server health
+  // Boot check: server health
   useEffect(() => {
-    testConnection();
     fetch('/api/health')
       .then((r) => r.json())
       .then((data) => setServerHealth(data))
       .catch(() => setServerHealth(null));
   }, []);
 
-  // Load user's projects from Firestore
-  const loadUserProjects = useCallback(async (u: User) => {
-    try {
-      const q = query(
-        collection(db, 'projects'),
-        where('ownerId', '==', u.uid),
-        limit(50),
-      );
-      const snap = await getDocs(q);
-      const list: Project[] = [];
-      snap.forEach((d) => {
-        const raw = d.data();
-        list.push({
-          id: d.id,
-          ownerId: raw.ownerId,
-          name: raw.name,
-          websiteUrl: raw.websiteUrl || '',
-          description: raw.description || '',
-          autonomyLevel: Number(raw.autonomyLevel || 2),
-          repoUrl: raw.repoUrl || '',
-          lastHealthScore: typeof raw.lastHealthScore === 'number' ? raw.lastHealthScore : undefined,
-          lastCrawlAt: raw.lastCrawlAt || undefined,
-          crawlMaxPages: Number(raw.crawlMaxPages || 6),
-          crawlMaxDepth: Number(raw.crawlMaxDepth || 2),
-          crawlDelayMs: Number(raw.crawlDelayMs || 250),
-        });
-      });
-
-      if (list.length === 0) {
-        // Create initial project doc for signed-in user
-        const initialId = makeId('proj');
-        const initialDoc = {
-          ownerId: u.uid,
-          name: 'My First Website',
-          websiteUrl: '',
-          description: 'Starter workspace for SEO audits, research, and codebase engineering.',
-          autonomyLevel: 2,
-          crawlMaxPages: 6,
-          crawlMaxDepth: 2,
-          crawlDelayMs: 250,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        await setDoc(doc(db, 'projects', initialId), initialDoc);
-        const created: Project = {
-          id: initialId,
-          ownerId: u.uid,
-          name: initialDoc.name,
-          websiteUrl: '',
-          description: initialDoc.description,
-          autonomyLevel: 2,
-          crawlMaxPages: 6,
-          crawlMaxDepth: 2,
-          crawlDelayMs: 250,
-        };
-        setProjects([created]);
-        setActiveProjectId(created.id);
-      } else {
-        setProjects(list);
-        setActiveProjectId(list[0].id);
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'projects');
-    }
-  }, []);
-
-  // Auth listener
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (u) => {
-      setUser(u);
-      setAuthReady(true);
-      if (u) {
-        try {
-          await setDoc(
-            doc(db, 'users', u.uid),
-            {
-              uid: u.uid,
-              email: u.email || 'user@example.com',
-              displayName: u.displayName || 'Hyper Copilot User',
-              photoURL: u.photoURL || '',
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            },
-            { merge: true },
-          );
-        } catch {
-          // Ignore immutable field mismatch on existing user doc
-        }
-        try {
-          await loadUserProjects(u);
-        } catch (err) {
-          console.error('Could not load user projects:', err);
-        }
-      } else {
-        setProjects([DEFAULT_PROJECT]);
-        setActiveProjectId(DEFAULT_PROJECT.id);
-      }
-    });
-    return unsub;
-  }, [loadUserProjects]);
-
-  // Persist helper for project subcollections (no-op when unauthenticated preview)
-  const writeProjectRecord = useCallback(
-    async (subCol: string, docId: string, title: string, status: string, data: Record<string, unknown>) => {
-      if (!user || activeProject.ownerId !== user.uid) return;
-      const safeData = JSON.parse(JSON.stringify(data));
-      const pathStr = `projects/${activeProject.id}/${subCol}/${docId}`;
-      try {
-        await setDoc(doc(db, 'projects', activeProject.id, subCol, docId), {
-          ownerId: user.uid,
-          projectId: activeProject.id,
-          kind: subCol,
-          title: title.slice(0, 240),
-          status: status.slice(0, 64),
-          data: safeData,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } catch (err) {
-        console.error(`Firestore write warning at ${pathStr}:`, err);
-      }
-    },
-    [user, activeProject.id, activeProject.ownerId],
-  );
-
-  const loadProjectSubcollections = useCallback(async () => {
-    if (!user || activeProject.ownerId !== user.uid) return;
-    const pid = activeProject.id;
-    const loadCol = async (subCol: string, maxDocs = 30) => {
-      try {
-        const q = query(
-          collection(db, 'projects', pid, subCol),
-          where('ownerId', '==', user.uid),
-          orderBy('createdAt', 'desc'),
-          limit(maxDocs),
-        );
-        const snap = await getDocs(q);
-        return snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
-      } catch {
-        // Fallback without orderBy if composite index missing
-        try {
-          const q2 = query(
-            collection(db, 'projects', pid, subCol),
-            where('ownerId', '==', user.uid),
-            limit(maxDocs),
-          );
-          const snap2 = await getDocs(q2);
-          return snap2.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
-        } catch {
-          return [];
-        }
-      }
-    };
-
-    const [jobDocs, auditDocs, snapDocs, termDocs, eventDocs, convDocs, secretDocs, researchDocs] = await Promise.all([
-      loadCol('jobs', 30),
-      loadCol('audits', 10),
-      loadCol('monitoringSnapshots', 30),
-      loadCol('terminalLogs', 30),
-      loadCol('agentEvents', 40),
-      loadCol('conversations', 20),
-      loadCol('encryptedSecrets', 30),
-      loadCol('serpSnapshots', 30),
-    ]);
-
-    setJobs(
-      jobDocs.map((d) => ({
-        id: d.id,
-        type: d.data?.type || 'audit',
-        title: d.title || 'Job',
-        status: d.status || 'completed',
-        progress: Number(d.data?.progress ?? 100),
-        currentStep: d.data?.currentStep || '',
-        logs: Array.isArray(d.data?.logs) ? d.data.logs : [],
-        error: d.data?.error,
-        createdAt: d.data?.createdAt || new Date().toISOString(),
-        updatedAt: d.data?.updatedAt || new Date().toISOString(),
-      })),
-    );
-
-    if (auditDocs.length > 0 && auditDocs[0].data?.audit) {
-      setAudit(auditDocs[0].data.audit);
-    } else {
-      setAudit(null);
-    }
-
-    setMonitoringSnapshots(
-      snapDocs
-        .map((d) => d.data as MonitoringSnapshot)
-        .filter((s) => s && typeof s.overall === 'number')
-        .sort((a, b) => a.recordedAt.localeCompare(b.recordedAt)),
-    );
-
-    setTerminalLogs(
-      termDocs
-        .map((d) => d.data as TerminalLogEntry)
-        .filter((l) => l && typeof l.command === 'string'),
-    );
-
-    setAgentEvents(
-      eventDocs
-        .map((d) => d.data as AgentActivityEvent)
-        .filter((e) => e && typeof e.tool === 'string'),
-    );
-
-    setConversations(
-      convDocs.map((d) => ({
-        id: d.id,
-        title: d.title || 'Conversation',
-        createdAt: d.data?.createdAt || new Date().toISOString(),
-        updatedAt: d.data?.updatedAt || new Date().toISOString(),
-        messages: Array.isArray(d.data?.messages) ? d.data.messages : [],
-      })),
-    );
-
-    setSecrets(
-      secretDocs.map((d) => ({
-        id: d.id,
-        name: d.name,
-        integration: d.integration,
-        maskedPreview: d.maskedPreview,
-        enabled: Boolean(d.enabled),
-        createdAt: d.createdAt?.toDate?.().toISOString?.() || new Date().toISOString(),
-        updatedAt: d.updatedAt?.toDate?.().toISOString?.() || new Date().toISOString(),
-      })),
-    );
-
-    setResearchHistory(
-      researchDocs
-        .map((d) => d.data as ResearchSnapshot)
-        .filter((r) => r && typeof r.query === 'string'),
-    );
-  }, [user, activeProject.id, activeProject.ownerId]);
-
-  useEffect(() => {
-    loadProjectSubcollections();
-  }, [loadProjectSubcollections]);
-
   const signInWithGoogle = useCallback(async () => {
-    setAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
-    }
+    setAuthError('Cloud sign-in is not configured in this local workspace.');
   }, []);
 
   const signOutUser = useCallback(async () => {
-    await signOut(auth);
+    setAuthError(null);
   }, []);
 
   const createProject = useCallback(
@@ -483,7 +275,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const nowIso = new Date().toISOString();
       const proj: Project = {
         id,
-        ownerId: user?.uid || 'local',
+        ownerId: 'local',
         name: input.name.trim(),
         websiteUrl: input.websiteUrl.trim(),
         description: input.description?.trim() || '',
@@ -495,59 +287,21 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         createdAt: nowIso,
         updatedAt: nowIso,
       };
-      if (user) {
-        try {
-          await setDoc(doc(db, 'projects', id), {
-            ownerId: user.uid,
-            name: proj.name,
-            websiteUrl: proj.websiteUrl,
-            description: proj.description,
-            autonomyLevel: proj.autonomyLevel,
-            repoUrl: proj.repoUrl,
-            crawlMaxPages: proj.crawlMaxPages,
-            crawlMaxDepth: proj.crawlMaxDepth,
-            crawlDelayMs: proj.crawlDelayMs,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, `projects/${id}`);
-        }
-      }
       setProjects((prev) => [proj, ...prev]);
       setActiveProjectId(id);
       return proj;
     },
-    [user],
+    [],
   );
 
-  const updateProject = useCallback(
-    async (id: string, patch: Partial<Project>) => {
-      setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
-      if (user && projects.find((p) => p.id === id)?.ownerId === user.uid) {
-        const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
-        for (const k of ['name', 'websiteUrl', 'description', 'autonomyLevel', 'repoUrl', 'lastHealthScore', 'lastCrawlAt', 'crawlMaxPages', 'crawlMaxDepth', 'crawlDelayMs'] as const) {
-          if (patch[k] !== undefined) clean[k] = patch[k];
-        }
-        try {
-          await updateDoc(doc(db, 'projects', id), clean);
-        } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, `projects/${id}`);
-        }
-      }
-    },
-    [user, projects],
-  );
+  const updateProject = useCallback(async (id: string, patch: Partial<Project>) => {
+    setProjects((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, ...patch, updatedAt: new Date().toISOString() } : p)),
+    );
+  }, []);
 
   const deleteProject = useCallback(
     async (id: string) => {
-      if (user && projects.find((p) => p.id === id)?.ownerId === user.uid) {
-        try {
-          await deleteDoc(doc(db, 'projects', id));
-        } catch (err) {
-          handleFirestoreError(err, OperationType.DELETE, `projects/${id}`);
-        }
-      }
       setProjects((prev) => {
         const next = prev.filter((p) => p.id !== id);
         if (next.length === 0) return [DEFAULT_PROJECT];
@@ -555,16 +309,12 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return next;
       });
     },
-    [user, projects, activeProjectId],
+    [activeProjectId],
   );
 
-  const recordJob = useCallback(
-    async (job: JobRecord) => {
-      setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)].slice(0, 40));
-      await writeProjectRecord('jobs', job.id, job.title, job.status, job as unknown as Record<string, unknown>);
-    },
-    [writeProjectRecord],
-  );
+  const recordJob = useCallback(async (job: JobRecord) => {
+    setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)].slice(0, 40));
+  }, []);
 
   const runDomainCheck = useCallback(
     async (url?: string) => {
@@ -636,19 +386,10 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setCrawlResult(crawl);
         setAudit(crawl.audit);
 
-        // Update project health score & URL
         await updateProject(activeProject.id, {
           websiteUrl: crawl.targetUrl,
           lastHealthScore: crawl.audit.scores.overall,
           lastCrawlAt: crawl.finishedAt,
-        });
-
-        const auditId = makeId('audit');
-        await writeProjectRecord('audits', auditId, `Audit ${crawl.targetUrl}`, 'completed', {
-          audit: {
-            ...crawl.audit,
-            issues: crawl.audit.issues.slice(0, 40),
-          },
         });
 
         const snap: MonitoringSnapshot = {
@@ -665,7 +406,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           issueCount: crawl.audit.issues.length,
         };
         setMonitoringSnapshots((prev) => [...prev, snap].slice(-30));
-        await writeProjectRecord('monitoringSnapshots', snap.id, `Snapshot ${snap.overall}/100`, 'completed', snap as unknown as Record<string, unknown>);
 
         const doneIso = new Date().toISOString();
         await recordJob({
@@ -693,7 +433,6 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           durationMs: new Date(crawl.finishedAt).getTime() - new Date(crawl.startedAt).getTime(),
         };
         setAgentEvents((prev) => [evt, ...prev].slice(0, 50));
-        await writeProjectRecord('agentEvents', evt.id, evt.label, 'completed', evt as unknown as Record<string, unknown>);
 
         return crawl;
       } catch (err) {
@@ -716,7 +455,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setIsCrawling(false);
       }
     },
-    [activeProject, recordJob, updateProject, writeProjectRecord],
+    [activeProject, recordJob, updateProject],
   );
 
   const updateIssueStatus = useCallback(async (issueId: string, status: SeoIssue['status']) => {
@@ -743,27 +482,14 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return conv;
   }, []);
 
-  const renameConversation = useCallback(
-    async (id: string, title: string) => {
-      const clean = title.trim().slice(0, 80);
-      if (!clean) return;
-      const nowIso = new Date().toISOString();
-      setConversations((prev) =>
-        prev.map((c) => (c.id === id ? { ...c, title: clean, updatedAt: nowIso } : c)),
-      );
-      if (user && activeProject.ownerId === user.uid) {
-        try {
-          await updateDoc(doc(db, 'projects', activeProject.id, 'conversations', id), {
-            title: clean,
-            updatedAt: serverTimestamp(),
-          });
-        } catch {
-          // Local update already applied
-        }
-      }
-    },
-    [user, activeProject.id, activeProject.ownerId],
-  );
+  const renameConversation = useCallback(async (id: string, title: string) => {
+    const clean = title.trim().slice(0, 80);
+    if (!clean) return;
+    const nowIso = new Date().toISOString();
+    setConversations((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, title: clean, updatedAt: nowIso } : c)),
+    );
+  }, []);
 
   const deleteConversation = useCallback(
     async (id: string) => {
@@ -774,18 +500,20 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
         return next;
       });
-      if (user && activeProject.ownerId === user.uid) {
-        try {
-          await deleteDoc(doc(db, 'projects', activeProject.id, 'conversations', id));
-        } catch {
-          // Local delete already applied
-        }
-      }
     },
-    [activeConversation?.id, user, activeProject.id, activeProject.ownerId],
+    [activeConversation?.id],
   );
 
   const stopAgent = useCallback(() => {
+    const taskId = activeTaskIdRef.current;
+    if (taskId) {
+      fetch('/api/agent/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId }),
+      }).catch(() => {});
+      activeTaskIdRef.current = null;
+    }
     if (agentAbortRef.current) {
       agentAbortRef.current.abort();
       agentAbortRef.current = null;
@@ -800,17 +528,23 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       useSearchGrounding?: boolean;
       useMapsGrounding?: boolean;
       attachment?: { name: string; content: string };
+      attachmentName?: string;
+      attachmentSubtitle?: string;
+      archiveId?: string;
+      onConversationReady?: (conversationId: string) => void;
     }) => {
       let targetConv = activeConversation;
       if (!targetConv) {
         targetConv = newConversation();
       }
+      const resolvedAttachmentName = opts.attachmentName || opts.attachment?.name;
       const userMsg: ChatMessage = {
         id: makeId('msg'),
         role: 'user',
         content: opts.prompt,
         createdAt: new Date().toISOString(),
-        attachmentName: opts.attachment?.name,
+        attachmentName: resolvedAttachmentName,
+        attachmentSubtitle: opts.attachmentSubtitle,
       };
       const updatedTitle =
         targetConv.messages.length === 0
@@ -818,13 +552,15 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           : targetConv.title;
 
       const convId = targetConv.id;
+      opts.onConversationReady?.(convId);
       const priorMessages = targetConv.messages;
-      const withUser = [...priorMessages, userMsg];
+      let workingMessages: ChatMessage[] = [...priorMessages, userMsg];
+      const seenMessageIds = new Set(workingMessages.map((m) => m.id));
 
       setConversations((prev) =>
         prev.map((c) =>
           c.id === convId
-            ? { ...c, title: updatedTitle, messages: withUser, updatedAt: new Date().toISOString() }
+            ? { ...c, title: updatedTitle, messages: workingMessages, updatedAt: new Date().toISOString() }
             : c,
         ),
       );
@@ -832,26 +568,40 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setIsAgentRunning(true);
       const controller = new AbortController();
       agentAbortRef.current = controller;
+      activeTaskIdRef.current = null;
+
+      const appendAssistantMessage = (msg: ChatMessage) => {
+        if (seenMessageIds.has(msg.id)) return;
+        seenMessageIds.add(msg.id);
+        workingMessages = [...workingMessages, msg];
+        const snapshot = workingMessages;
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === convId
+              ? { ...c, title: updatedTitle, messages: snapshot, updatedAt: new Date().toISOString() }
+              : c,
+          ),
+        );
+      };
 
       try {
-        const token = await getAuthToken();
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (token) headers.Authorization = `Bearer ${token}`;
-
+        const attachBudget = Math.max(500, 7600 - opts.prompt.length);
         const promptWithAttachment = opts.attachment
-          ? `${opts.prompt}\n\nAttached file (${opts.attachment.name}):\n\`\`\`\n${opts.attachment.content.slice(0, 4000)}\n\`\`\``
+          ? `${opts.prompt}\n\nAttached file (${opts.attachment.name}):\n\`\`\`\n${opts.attachment.content.slice(0, attachBudget)}\n\`\`\``
           : opts.prompt;
 
-        const res = await fetch('/api/agent/chat', {
+        const res = await fetch('/api/agent/stream', {
           method: 'POST',
-          headers,
+          headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
           body: JSON.stringify({
             prompt: promptWithAttachment,
             projectId: activeProject.id,
+            conversationId: convId,
             tier: opts.tier || defaultModelTier,
             useSearchGrounding: opts.useSearchGrounding,
             useMapsGrounding: opts.useMapsGrounding,
+            archiveId: opts.archiveId,
             history: priorMessages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
             projectContext: {
               name: activeProject.name,
@@ -862,99 +612,125 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             },
           }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Agent request failed.');
 
-        if (data.structuredArtifacts?.crawlSummary) {
-          const cSum = data.structuredArtifacts.crawlSummary as CrawlResult;
-          setCrawlResult(cSum);
-          setAudit(cSum.audit);
-        }
-        if (data.structuredArtifacts?.domainDiagnostics) {
-          setDomainDiagnostics(data.structuredArtifacts.domainDiagnostics as DomainDiagnostics);
+        if (!res.ok) {
+          let errText = 'Agent request failed.';
+          try {
+            const errJson = await res.json();
+            if (errJson?.error) errText = String(errJson.error);
+          } catch {
+            // keep default message
+          }
+          throw new Error(errText);
         }
 
-        const assistantEvents: AgentActivityEvent[] = Array.isArray(data.events) ? data.events : [];
-        if (assistantEvents.length > 0) {
-          setAgentEvents((prev) => [...assistantEvents, ...prev].slice(0, 50));
-          for (const e of assistantEvents.slice(0, 4)) {
-            writeProjectRecord('agentEvents', makeId('evt'), e.label, e.status, e as unknown as Record<string, unknown>);
+        if (!res.body) {
+          throw new Error('Streaming response body unavailable.');
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let receivedAnyMessage = false;
+
+        const processBlock = (block: string) => {
+          const lines = block.split('\n');
+          let eventName = 'message';
+          const dataLines: string[] = [];
+          for (const line of lines) {
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+          if (dataLines.length === 0) return;
+          let payload: Record<string, unknown>;
+          try {
+            payload = JSON.parse(dataLines.join('\n'));
+          } catch {
+            return;
+          }
+
+          if (eventName === 'task_state') {
+            if (typeof payload.taskId === 'string') {
+              activeTaskIdRef.current = payload.taskId;
+            }
+          } else if (eventName === 'message' && payload.message && typeof payload.message === 'object') {
+            const msg = payload.message as ChatMessage;
+            receivedAnyMessage = true;
+            appendAssistantMessage(msg);
+          } else if (eventName === 'artifact') {
+            if (payload.kind === 'crawlSummary' && payload.data) {
+              const cSum = payload.data as CrawlResult;
+              setCrawlResult(cSum);
+              setAudit(cSum.audit);
+            } else if (payload.kind === 'domainDiagnostics' && payload.data) {
+              setDomainDiagnostics(payload.data as DomainDiagnostics);
+            }
+          } else if (eventName === 'internal_event' && payload.event) {
+            const evt = payload.event as AgentActivityEvent;
+            setAgentEvents((prev) => [evt, ...prev].slice(0, 50));
+          } else if (eventName === 'error') {
+            const message = typeof payload.message === 'string' ? payload.message : 'Agent request failed.';
+            receivedAnyMessage = true;
+            appendAssistantMessage({
+              id: makeId('msg'),
+              role: 'assistant',
+              content: `**Error:** ${message}`,
+              messageType: 'error_recovery',
+              createdAt: new Date().toISOString(),
+            });
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split('\n\n');
+          buffer = parts.pop() || '';
+          for (const part of parts) {
+            if (part.trim()) processBlock(part);
           }
         }
+        if (buffer.trim()) {
+          processBlock(buffer);
+        }
 
-        const assistantMsg: ChatMessage = {
-          id: makeId('msg'),
-          role: 'assistant',
-          content: data.reply || 'Completed.',
-          createdAt: new Date().toISOString(),
-          modelUsed: data.modelUsed,
-          events: assistantEvents,
-          sources: data.sources,
-        };
-        const finalMessages = [...withUser, assistantMsg];
-
-        setConversations((prev) =>
-          prev.map((c) =>
-            c.id === convId
-              ? { ...c, title: updatedTitle, messages: finalMessages, updatedAt: new Date().toISOString() }
-              : c,
-          ),
-        );
-
-        await writeProjectRecord('conversations', convId, updatedTitle, 'active', {
-          createdAt: targetConv.createdAt,
-          updatedAt: new Date().toISOString(),
-          messages: finalMessages.slice(-16).map((m) => ({
-            id: m.id,
-            role: m.role,
-            content: m.content.slice(0, 4000),
-            createdAt: m.createdAt,
-            modelUsed: m.modelUsed,
-            events: m.events?.slice(0, 6),
-            sources: m.sources?.slice(0, 8),
-          })),
-        });
+        if (!receivedAnyMessage) {
+          throw new Error('The server closed the stream before returning a response.');
+        }
       } catch (err) {
         if ((err as Error).name === 'AbortError') {
-          const cancelledMsg: ChatMessage = {
+          appendAssistantMessage({
             id: makeId('msg'),
             role: 'assistant',
-            content: '*Generation cancelled by user.*',
+            content: '*Task cancelled by user.*',
+            messageType: 'normal',
             createdAt: new Date().toISOString(),
-          };
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === convId ? { ...c, messages: [...withUser, cancelledMsg] } : c,
-            ),
-          );
+          });
         } else {
-          const errMsg: ChatMessage = {
+          appendAssistantMessage({
             id: makeId('msg'),
             role: 'assistant',
             content: `**Error:** ${err instanceof Error ? err.message : 'Agent request failed.'}`,
+            messageType: 'error_recovery',
             createdAt: new Date().toISOString(),
-          };
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === convId ? { ...c, messages: [...withUser, errMsg] } : c,
-            ),
-          );
+          });
         }
       } finally {
+        activeTaskIdRef.current = null;
         setIsAgentRunning(false);
         agentAbortRef.current = null;
       }
     },
-    [activeConversation, activeProject, defaultModelTier, newConversation, writeProjectRecord],
+    [activeConversation, activeProject, defaultModelTier, newConversation],
   );
 
-  const addResearchSnapshot = useCallback(
-    async (snap: ResearchSnapshot) => {
-      setResearchHistory((prev) => [snap, ...prev].slice(0, 40));
-      await writeProjectRecord('serpSnapshots', snap.id, `${snap.mode}: ${snap.query}`, 'completed', snap as unknown as Record<string, unknown>);
-    },
-    [writeProjectRecord],
-  );
+  const addResearchSnapshot = useCallback(async (snap: ResearchSnapshot) => {
+    setResearchHistory((prev) => [snap, ...prev].slice(0, 40));
+  }, []);
 
   const updateWorkspaceFile = useCallback((filePath: string, newContent: string) => {
     setWorkspaceFiles((prev) =>
@@ -974,24 +750,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     );
   }, []);
 
-  const addTerminalLog = useCallback(
-    async (log: TerminalLogEntry) => {
-      setTerminalLogs((prev) => [log, ...prev].slice(0, 50));
-      await writeProjectRecord('terminalLogs', log.id, log.command, log.exitCode === 0 ? 'completed' : 'failed', {
-        ...log,
-        stdout: log.stdout.slice(0, 6000),
-        stderr: log.stderr.slice(0, 4000),
-      });
-    },
-    [writeProjectRecord],
-  );
+  const addTerminalLog = useCallback(async (log: TerminalLogEntry) => {
+    setTerminalLogs((prev) => [log, ...prev].slice(0, 50));
+  }, []);
 
   const refreshSecrets = useCallback(async () => {
-    await loadProjectSubcollections();
-  }, [loadProjectSubcollections]);
+    // Cloud vault removed alongside Firebase
+  }, []);
 
   const saveSecretMeta = useCallback(
-    async (meta: {
+    async (_meta: {
       name: string;
       integration: string;
       maskedPreview: string;
@@ -999,60 +767,18 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       iv: string;
       authTag: string;
     }) => {
-      if (!user || activeProject.ownerId !== user.uid) {
-        throw new Error('Sign in with Google to save encrypted credentials to your project.');
-      }
-      const id = makeId('sec');
-      await setDoc(doc(db, 'projects', activeProject.id, 'encryptedSecrets', id), {
-        ownerId: user.uid,
-        projectId: activeProject.id,
-        name: meta.name,
-        integration: meta.integration,
-        maskedPreview: meta.maskedPreview,
-        ciphertext: meta.ciphertext,
-        iv: meta.iv,
-        authTag: meta.authTag,
-        enabled: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      const nowIso = new Date().toISOString();
-      setSecrets((prev) => [
-        {
-          id,
-          name: meta.name,
-          integration: meta.integration,
-          maskedPreview: meta.maskedPreview,
-          enabled: true,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        },
-        ...prev,
-      ]);
+      throw new Error('Cloud credential storage is not configured in this local workspace.');
     },
-    [user, activeProject.id, activeProject.ownerId],
+    [],
   );
 
-  const toggleSecretEnabled = useCallback(
-    async (id: string, enabled: boolean) => {
-      if (!user || activeProject.ownerId !== user.uid) return;
-      await updateDoc(doc(db, 'projects', activeProject.id, 'encryptedSecrets', id), {
-        enabled,
-        updatedAt: serverTimestamp(),
-      });
-      setSecrets((prev) => prev.map((s) => (s.id === id ? { ...s, enabled } : s)));
-    },
-    [user, activeProject.id, activeProject.ownerId],
-  );
+  const toggleSecretEnabled = useCallback(async (id: string, enabled: boolean) => {
+    setSecrets((prev) => prev.map((s) => (s.id === id ? { ...s, enabled } : s)));
+  }, []);
 
-  const deleteSecret = useCallback(
-    async (id: string) => {
-      if (!user || activeProject.ownerId !== user.uid) return;
-      await deleteDoc(doc(db, 'projects', activeProject.id, 'encryptedSecrets', id));
-      setSecrets((prev) => prev.filter((s) => s.id !== id));
-    },
-    [user, activeProject.id, activeProject.ownerId],
-  );
+  const deleteSecret = useCallback(async (id: string) => {
+    setSecrets((prev) => prev.filter((s) => s.id !== id));
+  }, []);
 
   return (
     <WorkspaceContext.Provider

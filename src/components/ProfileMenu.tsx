@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Layers,
-  LogIn,
   LogOut,
   Moon,
   Sun,
@@ -13,7 +12,7 @@ import { useWorkspace } from '../lib/workspaceContext';
 export const ProfileMenu: React.FC<{
   onOpenArtifacts?: () => void;
 }> = ({ onOpenArtifacts }) => {
-  const { user, signInWithGoogle, signOutUser, theme, toggleTheme } = useWorkspace();
+  const { user, signOutUser, theme, toggleTheme } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [pos, setPos] = useState<{ top: number; right: number }>({ top: 56, right: 16 });
@@ -191,36 +190,24 @@ export const ProfileMenu: React.FC<{
                 </button>
               </div>
 
-              <div className="my-1.5 mx-2 border-t border-border/80" />
-
-              {user ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpen(false);
-                    signOutUser();
-                  }}
-                  className="w-full h-11 flex items-center gap-2.5 px-2.5 rounded-full text-[13.5px] font-medium text-destructive hover:bg-destructive/10 transition-colors cursor-pointer text-left"
-                >
-                  <span className="w-7 h-7 rounded-full bg-destructive/10 flex items-center justify-center shrink-0">
-                    <LogOut className="w-3.5 h-3.5 text-destructive" />
-                  </span>
-                  <span>Sign out</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpen(false);
-                    signInWithGoogle();
-                  }}
-                  className="w-full h-11 flex items-center justify-center gap-2 px-4 rounded-full bg-foreground text-background text-[13.5px] font-medium hover:opacity-90 transition-opacity cursor-pointer"
-                >
-                  <LogIn className="w-4 h-4 shrink-0" />
-                  <span>Sign in with Google</span>
-                </button>
+              {user && (
+                <>
+                  <div className="my-1.5 mx-2 border-t border-border/80" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpen(false);
+                      signOutUser();
+                    }}
+                    className="w-full h-11 flex items-center gap-2.5 px-2.5 rounded-full text-[13.5px] font-medium text-destructive hover:bg-destructive/10 transition-colors cursor-pointer text-left"
+                  >
+                    <span className="w-7 h-7 rounded-full bg-destructive/10 flex items-center justify-center shrink-0">
+                      <LogOut className="w-3.5 h-3.5 text-destructive" />
+                    </span>
+                    <span>Sign out</span>
+                  </button>
+                </>
               )}
             </div>
           </>,
