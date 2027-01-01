@@ -6,13 +6,16 @@ import crypto from 'node:crypto';
 import {
   buildStrippedSandboxEnv,
   redactSensitiveOutput,
+  validatePackageSpec,
   validateSandboxCommand,
 } from './terminalPolicy.ts';
 import { sanitizeSegment } from './ssrf.ts';
 
 const SANDBOX_ROOT = path.join(os.tmpdir(), 'hyper-copilot-sandboxes');
+const APP_BIN_DIR = path.resolve(process.cwd(), 'node_modules', '.bin');
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
+const MAX_TIMEOUT_MS = 90_000;
 
 interface ActiveProcess {
   id: string;
@@ -92,7 +95,7 @@ export async function runSandboxCommand(params: {
   }
 
   const workspaceDir = await ensureWorkspace(params.ownerId, params.projectId);
-  const timeoutMs = Math.min(30_000, Math.max(1000, params.timeoutMs ?? DEFAULT_TIMEOUT_MS));
+  const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(1000, params.timeoutMs ?? DEFAULT_TIMEOUT_MS));
   const t0 = Date.now();
 
   return new Promise<ExecutionResult>((resolve) => {
@@ -123,7 +126,7 @@ export async function runSandboxCommand(params: {
 
     const proc = spawn(validation.executable!, validation.args!, {
       cwd: workspaceDir,
-      env: buildStrippedSandboxEnv(workspaceDir),
+      env: buildStrippedSandboxEnv(workspaceDir, [APP_BIN_DIR]),
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -161,6 +164,90 @@ export async function runSandboxCommand(params: {
     proc.on('close', (code) => {
       finish(code);
     });
+  });
+}
+
+/**
+ * Installs a validated npm or pip package inside the isolated owner-scoped
+ * sandbox workspace (never mutating global system directories).
+ */
+export async function runPackageInstall(params: {
+  ownerId: string;
+  projectId: string;
+  ecosystem: 'npm' | 'pip';
+  packageName: string;
+  timeoutMs?: number;
+}): Promise<ExecutionResult> {
+  const checked = validatePackageSpec(params.packageName, params.ecosystem);
+  const startedAt = new Date().toISOString();
+  const executionId = `inst-${crypto.randomUUID().slice(0, 8)}`;
+
+  if (!checked.ok) {
+    return {
+      executionId,
+      command: `${params.ecosystem} install ${params.packageName}`,
+      stdout: '',
+      stderr: checked.error,
+      exitCode: 126,
+      durationMs: 0,
+      timedOut: false,
+      cancelled: false,
+      environment: 'isolated-container-sandbox',
+      startedAt,
+    };
+  }
+
+  const workspaceDir = await ensureWorkspace(params.ownerId, params.projectId);
+  const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(5_000, params.timeoutMs ?? 60_000));
+
+  if (params.ecosystem === 'npm') {
+    const pkgJsonPath = path.join(workspaceDir, 'package.json');
+    try {
+      await fs.access(pkgJsonPath);
+    } catch {
+      await fs.writeFile(
+        pkgJsonPath,
+        JSON.stringify({ name: 'hyper-copilot-sandbox', private: true, version: '1.0.0' }, null, 2),
+        'utf8',
+      );
+    }
+    return runSandboxCommand({
+      ownerId: params.ownerId,
+      projectId: params.projectId,
+      command: `npm install --no-audit --no-fund --prefer-offline ${checked.spec}`,
+      executionId,
+      timeoutMs,
+    });
+  }
+
+  // pip ecosystem: check if python3 -m pip actually exists in this container
+  const pipCheck = await runSandboxCommand({
+    ownerId: params.ownerId,
+    projectId: params.projectId,
+    command: 'python3 -m pip --version',
+    timeoutMs: 8_000,
+  });
+  if (pipCheck.exitCode !== 0) {
+    return {
+      executionId,
+      command: `python3 -m pip install --target .pydeps ${checked.spec}`,
+      stdout: pipCheck.stdout,
+      stderr: `${pipCheck.stderr.trim() || 'pip is not installed in this non-root container.'}\nUse the GitHub Actions Cloud Runner (ubuntu-latest) for pip/Python package installs or apt-get system installs.`,
+      exitCode: pipCheck.exitCode ?? 127,
+      durationMs: pipCheck.durationMs,
+      timedOut: false,
+      cancelled: false,
+      environment: 'isolated-container-sandbox',
+      startedAt,
+    };
+  }
+
+  return runSandboxCommand({
+    ownerId: params.ownerId,
+    projectId: params.projectId,
+    command: `python3 -m pip install --disable-pip-version-check --target .pydeps ${checked.spec}`,
+    executionId,
+    timeoutMs,
   });
 }
 

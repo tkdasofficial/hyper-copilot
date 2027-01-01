@@ -86,6 +86,7 @@ interface WorkspaceContextValue {
     archiveId?: string;
     archiveMeta?: ActiveZipMeta;
     onConversationReady?: (conversationId: string) => void;
+    onPhaseChange?: (phase: string) => void;
   }) => Promise<void>;
   setConversationArchive: (conversationId: string, archiveMeta: ActiveZipMeta | null) => void;
 
@@ -549,6 +550,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       archiveId?: string;
       archiveMeta?: ActiveZipMeta;
       onConversationReady?: (conversationId: string) => void;
+      onPhaseChange?: (phase: string) => void;
     }) => {
       let targetConv = activeConversation;
       if (!targetConv) {
@@ -682,6 +684,8 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             if (typeof payload.taskId === 'string') {
               activeTaskIdRef.current = payload.taskId;
             }
+          } else if (eventName === 'status_phase' && typeof payload.phase === 'string') {
+            opts.onPhaseChange?.(payload.phase);
           } else if (eventName === 'message' && payload.message && typeof payload.message === 'object') {
             const msg = payload.message as ChatMessage;
             receivedAnyMessage = true;

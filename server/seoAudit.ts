@@ -634,6 +634,61 @@ export function runSeoAudit(
         difficulty: 'Easy',
         priority: 4,
       });
+    } else {
+      try {
+        const resolvedCanonical = new URL(page.canonical, page.finalUrl);
+        resolvedCanonical.hash = '';
+        const normalizedFinal = new URL(page.finalUrl);
+        normalizedFinal.hash = '';
+        if (resolvedCanonical.toString().replace(/\/+$/, '') !== normalizedFinal.toString().replace(/\/+$/, '')) {
+          indexabilityPenalty += 5;
+          addIssue({
+            severity: 'info',
+            category: 'indexability',
+            title: 'Canonical URL differs from fetched URL',
+            description: 'A non-self-referencing canonical consolidates indexing signals onto another URL.',
+            affectedUrl: page.finalUrl,
+            evidence: `Fetched: ${page.finalUrl} · Canonical: ${resolvedCanonical.toString()}`,
+            rootCause: 'Intentional canonical consolidation or stale template canonical href.',
+            recommendedSolution: 'Confirm the canonical target is intentional, reachable (HTTP 200), and preferred for indexing.',
+            estimatedImpact: 'Medium',
+            difficulty: 'Easy',
+            priority: 6,
+          });
+        }
+      } catch {
+        indexabilityPenalty += 6;
+        addIssue({
+          severity: 'medium',
+          category: 'indexability',
+          title: 'Invalid canonical URL syntax',
+          description: 'Malformed canonical tags may be ignored by search engines.',
+          affectedUrl: page.finalUrl,
+          evidence: `canonical="${page.canonical}"`,
+          rootCause: 'Broken template string or invalid URL value.',
+          recommendedSolution: 'Replace with a valid absolute HTTPS URL.',
+          estimatedImpact: 'Medium',
+          difficulty: 'Easy',
+          priority: 5,
+        });
+      }
+    }
+
+    if (page.redirected) {
+      technicalPenalty += 2;
+      addIssue({
+        severity: 'info',
+        category: 'technical',
+        title: 'URL redirected before final response',
+        description: 'Internal links or sitemaps pointing to redirected URLs add latency and extra crawl hops.',
+        affectedUrl: page.url,
+        evidence: `${page.url} → ${page.finalUrl} (final HTTP ${page.statusCode})`,
+        rootCause: 'Trailing-slash normalization, HTTP-to-HTTPS redirect, or moved route.',
+        recommendedSolution: 'Update internal links and sitemap entries to link directly to the final destination URL.',
+        estimatedImpact: 'Low',
+        difficulty: 'Easy',
+        priority: 8,
+      });
     }
 
     if (page.robotsMeta.toLowerCase().includes('noindex')) {
@@ -651,6 +706,51 @@ export function runSeoAudit(
         difficulty: 'Easy',
         priority: 2,
       });
+    }
+
+    if (page.robotsMeta.toLowerCase().includes('nofollow')) {
+      indexabilityPenalty += 4;
+      addIssue({
+        severity: 'low',
+        category: 'indexability',
+        title: 'Page contains nofollow directive',
+        description: 'The meta nofollow directive asks crawlers not to follow outgoing links on this page.',
+        affectedUrl: page.finalUrl,
+        evidence: `meta robots = "${page.robotsMeta}"`,
+        rootCause: 'Intentional restriction or default template setting.',
+        recommendedSolution: 'Remove nofollow on editorial/navigation pages so internal link discovery flows normally.',
+        estimatedImpact: 'Low',
+        difficulty: 'Easy',
+        priority: 7,
+      });
+    }
+
+    if (page.headingOutline.length >= 2) {
+      let skippedPair: string | null = null;
+      for (let i = 1; i < page.headingOutline.length; i += 1) {
+        const prevLevel = Number(page.headingOutline[i - 1].level.slice(1));
+        const currLevel = Number(page.headingOutline[i].level.slice(1));
+        if (Number.isFinite(prevLevel) && Number.isFinite(currLevel) && currLevel - prevLevel > 1) {
+          skippedPair = `<h${prevLevel}> → <h${currLevel}> ("${page.headingOutline[i].text.slice(0, 50)}")`;
+          break;
+        }
+      }
+      if (skippedPair) {
+        onPagePenalty += 3;
+        addIssue({
+          severity: 'info',
+          category: 'onpage',
+          title: 'Skipped heading hierarchy level',
+          description: 'Jumping heading levels (e.g. H1 directly to H3) weakens document outline clarity and accessibility.',
+          affectedUrl: page.finalUrl,
+          evidence: skippedPair,
+          rootCause: 'Visual sizing achieved by picking heading tags out of order.',
+          recommendedSolution: 'Use sequential heading levels (H1 → H2 → H3) and style size with CSS classes.',
+          estimatedImpact: 'Low',
+          difficulty: 'Easy',
+          priority: 8,
+        });
+      }
     }
 
     if (!page.viewport) {

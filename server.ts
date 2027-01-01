@@ -25,14 +25,55 @@ import {
 import {
   cancelAutonomousTask,
   getAutonomousTask,
+  listTasksForMetrics,
   runAutonomousOrchestration,
 } from './server/autonomousOrchestrator.ts';
+import { listRegisteredTools, type ToolCategory } from './server/toolRegistry.ts';
+import { inspectDeploymentReadiness } from './server/deploymentService.ts';
+import { buildRuntimeMetricsSnapshot } from './server/platformStats.ts';
+import {
+  clonePublicGitHubRepo,
+  deleteClonedFile,
+  deleteClonedRepo,
+  exportClonedRepoToZip,
+  getClonedRepo,
+  getClonedRepoGitDiff,
+  listClonedReposForOwner,
+  readClonedFile,
+  restoreClonedRepoToOriginal,
+  toPublicCloneSummary,
+  writeClonedFile,
+} from './server/gitCloneService.ts';
+import {
+  buildKeywordIntelligence,
+  buildSeoStrategy,
+  compareTargetAgainstCompetitors,
+  validateStructuredDataFromHtml,
+} from './server/seoIntelligence.ts';
+import { applyAutonomousSeoFixes, exportAuditReport } from './server/seoImplementer.ts';
+import {
+  auditEnvironmentAndSecrets,
+  auditFirebaseHostingConfig,
+  auditSupabaseProjectSource,
+  compareLatestCrawlSnapshots,
+  getSearchIntegrationsStatus,
+  listProjectWorkItems,
+  recordCrawlSnapshot,
+} from './server/managementAgents.ts';
+import { listSkills, type SkillStatus } from './server/skillRegistry.ts';
 import {
   cancelSandboxExecution,
   getPythonBridgeScript,
+  runPackageInstall,
   runSandboxCommand,
   syncFilesToWorkspace,
 } from './server/sandboxRunner.ts';
+import { probeRuntimeEnvironment } from './server/terminalRunner.ts';
+import {
+  buildAndPackageStaticWebsite,
+  debugAndLintStaticSite,
+  validateStaticSiteStructure,
+} from './server/staticWebsiteBuilder.ts';
 import { isSecretFilePath } from './server/seoAudit.ts';
 import { encryptSecret, isVaultConfigured } from './server/vault.ts';
 import {
@@ -53,6 +94,39 @@ import {
   writeArchiveFile,
 } from './server/zipService.ts';
 import { processUploadedFile } from './server/fileProcessor.ts';
+import {
+  deleteWorkspaceFile,
+  exportWorkspaceToZipBuffer,
+  getWorkspaceFileForDownload,
+  lintCodeContent,
+  listWorkspaceFiles,
+  patchWorkspaceFile,
+  readWorkspaceFile,
+  renameWorkspaceFile,
+  syncZipArchiveToWorkspace,
+  writeWorkspaceFile,
+} from './server/workspaceService.ts';
+import {
+  buildDistZipBuffer,
+  getStaticBuild,
+  readPreviewAsset,
+  runStaticBuild,
+  toPublicBuildSummary,
+} from './server/staticBuildService.ts';
+import {
+  deleteOwnerSecret,
+  deleteSupabaseSecrets,
+  getRealBackendStatus,
+  getSecretsStorageStatus,
+  listOwnerSecrets,
+  listSupabaseFunctions,
+  listSupabaseProjects,
+  listSupabaseSecrets,
+  probeCustomPublicApi,
+  setSupabaseSecrets,
+  updateOwnerSecretMeta,
+  upsertOwnerSecret,
+} from './server/secretsAndBackendService.ts';
 import { PUBLIC_CONFIG } from './supabase/config/index.ts';
 
 const app = express();
@@ -109,6 +183,47 @@ app.get('/api/health', (_req, res) => {
     },
     nodeVersion: process.version,
   });
+});
+
+// Modular Tool Registry metadata (read-only)
+app.get('/api/tools', (req, res) => {
+  const category = typeof req.query.category === 'string' && req.query.category.trim()
+    ? (req.query.category.trim() as ToolCategory)
+    : undefined;
+  res.json({
+    tools: listRegisteredTools(category),
+  });
+});
+
+// Real runtime metrics (in-memory counters since last restart — zero fabricated analytics)
+app.get('/api/metrics', (_req, res) => {
+  res.json(buildRuntimeMetricsSnapshot(listTasksForMetrics()));
+});
+
+// Read-only deployment readiness & provider adapter inspection
+app.post('/api/deploy/inspect', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    source: z.enum(['workspace', 'zip-archive', 'current-repo']).default('current-repo'),
+    projectId: z.string().min(1).max(128).optional(),
+    archiveId: z.string().min(1).max(128).optional(),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid deployment inspection request.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  try {
+    const report = await inspectDeploymentReadiness({
+      source: parsed.data.source,
+      ownerId,
+      projectId: parsed.data.projectId,
+      archiveId: parsed.data.archiveId,
+    });
+    res.json(report);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Deployment inspection failed.' });
+  }
 });
 
 // Domain DNS / TLS / Headers / robots / sitemap diagnostics
@@ -457,8 +572,8 @@ app.post('/api/github/file', rateLimit(40), async (req, res) => {
   }
 });
 
-// Sandboxed real terminal execution (authenticated, allowlisted, stripped env)
-app.post('/api/terminal/run', requireAuth, rateLimit(30), async (req: AuthedRequest, res) => {
+// Sandboxed real terminal execution (owner-scoped, allowlisted, stripped env, rate-limited)
+app.post('/api/terminal/run', optionalAuth, rateLimit(30), async (req: AuthedRequest, res) => {
   const schema = z.object({
     command: z.string().min(1).max(500),
     projectId: z.string().min(1).max(128).default('default'),
@@ -469,9 +584,10 @@ app.post('/api/terminal/run', requireAuth, rateLimit(30), async (req: AuthedRequ
     res.status(400).json({ error: 'Invalid terminal command payload.' });
     return;
   }
+  const ownerId = req.user?.uid || 'public-preview';
   try {
     const result = await runSandboxCommand({
-      ownerId: req.user!.uid,
+      ownerId,
       projectId: parsed.data.projectId,
       command: parsed.data.command,
       executionId: parsed.data.executionId,
@@ -482,7 +598,7 @@ app.post('/api/terminal/run', requireAuth, rateLimit(30), async (req: AuthedRequ
   }
 });
 
-app.post('/api/terminal/cancel', requireAuth, (req: AuthedRequest, res) => {
+app.post('/api/terminal/cancel', optionalAuth, (req: AuthedRequest, res) => {
   const schema = z.object({
     executionId: z.string().min(1).max(64),
     projectId: z.string().min(1).max(128).default('default'),
@@ -492,8 +608,46 @@ app.post('/api/terminal/cancel', requireAuth, (req: AuthedRequest, res) => {
     res.status(400).json({ error: 'Invalid cancellation request.' });
     return;
   }
-  const cancelled = cancelSandboxExecution(parsed.data.executionId, req.user!.uid, parsed.data.projectId);
+  const ownerId = req.user?.uid || 'public-preview';
+  const cancelled = cancelSandboxExecution(parsed.data.executionId, ownerId, parsed.data.projectId);
   res.json({ cancelled });
+});
+
+app.get('/api/terminal/env', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim() ? req.query.projectId.trim() : 'default';
+  try {
+    const report = await probeRuntimeEnvironment(ownerId, projectId);
+    res.json(report);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Environment probe failed.' });
+  }
+});
+
+app.post('/api/terminal/install', optionalAuth, rateLimit(15), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    ecosystem: z.enum(['npm', 'pip']),
+    package: z.string().min(1).max(120),
+    projectId: z.string().min(1).max(128).default('default'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid ecosystem ("npm" | "pip") and package name.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  try {
+    const result = await runPackageInstall({
+      ownerId,
+      projectId: parsed.data.projectId,
+      ecosystem: parsed.data.ecosystem,
+      packageName: parsed.data.package,
+      timeoutMs: 90_000,
+    });
+    res.status(result.exitCode === 0 ? 200 : 422).json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Package install failed.' });
+  }
 });
 
 app.get('/api/terminal/python-bridge', (_req, res) => {
@@ -502,10 +656,10 @@ app.get('/api/terminal/python-bridge', (_req, res) => {
   res.send(getPythonBridgeScript());
 });
 
-// Sync project files to isolated sandbox workspace (authenticated)
-app.post('/api/workspace/sync', requireAuth, async (req: AuthedRequest, res) => {
+// Sync project files to isolated sandbox workspace (owner-scoped)
+app.post('/api/workspace/sync', optionalAuth, rateLimit(30), async (req: AuthedRequest, res) => {
   const schema = z.object({
-    projectId: z.string().min(1).max(128),
+    projectId: z.string().min(1).max(128).default('default'),
     files: z.array(z.object({ path: z.string().min(1).max(300), content: z.string().max(300_000) })).max(100),
   });
   const parsed = schema.safeParse(req.body);
@@ -513,13 +667,504 @@ app.post('/api/workspace/sync', requireAuth, async (req: AuthedRequest, res) => 
     res.status(400).json({ error: 'Invalid workspace sync payload.' });
     return;
   }
+  const ownerId = req.user?.uid || 'public-preview';
   try {
     const safeFiles = parsed.data.files.filter((f) => !isSecretFilePath(f.path));
-    await syncFilesToWorkspace(req.user!.uid, parsed.data.projectId, safeFiles);
+    await syncFilesToWorkspace(ownerId, parsed.data.projectId, safeFiles);
     res.json({ synced: safeFiles.length, skippedSecrets: parsed.data.files.length - safeFiles.length });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Workspace sync failed.' });
   }
+});
+
+// Real owner-scoped Workspace CRUD, targeted line-range patch, lint, download & ZIP sync
+app.get('/api/workspace/files', optionalAuth, async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim() ? req.query.projectId.trim() : 'default';
+  try {
+    const listing = await listWorkspaceFiles(ownerId, projectId);
+    res.json(listing);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list workspace files.' });
+  }
+});
+
+app.get('/api/workspace/file', optionalAuth, async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim() ? req.query.projectId.trim() : 'default';
+  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!filePath) {
+    res.status(400).json({ error: 'Provide a relative file path.' });
+    return;
+  }
+  const result = await readWorkspaceFile(ownerId, projectId, filePath);
+  if ('error' in result) {
+    res.status(404).json(result);
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/workspace/file', optionalAuth, rateLimit(50), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    projectId: z.string().min(1).max(128).default('default'),
+    path: z.string().min(1).max(300),
+    content: z.string().max(500_000),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide valid path and file content.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = await writeWorkspaceFile(ownerId, parsed.data.projectId, parsed.data.path, parsed.data.content);
+  if (!result.ok) {
+    res.status(400).json(result);
+    return;
+  }
+  res.json(result);
+});
+
+app.patch('/api/workspace/file', optionalAuth, rateLimit(50), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    projectId: z.string().min(1).max(128).default('default'),
+    path: z.string().min(1).max(300),
+    startLine: z.number().int().min(1).optional(),
+    endLine: z.number().int().min(1).optional(),
+    replacement: z.string().max(200_000).optional(),
+    search: z.string().max(200_000).optional(),
+    replace: z.string().max(200_000).optional(),
+    replaceAll: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid workspace patch payload.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = await patchWorkspaceFile(ownerId, parsed.data.projectId, parsed.data.path, parsed.data);
+  if (!result.ok) {
+    res.status(400).json(result);
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/workspace/rename', optionalAuth, rateLimit(40), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    projectId: z.string().min(1).max(128).default('default'),
+    from: z.string().min(1).max(300),
+    to: z.string().min(1).max(300),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide valid from and to paths.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = await renameWorkspaceFile(ownerId, parsed.data.projectId, parsed.data.from, parsed.data.to);
+  if (!result.ok) {
+    res.status(400).json(result);
+    return;
+  }
+  res.json(result);
+});
+
+app.delete('/api/workspace/file', optionalAuth, rateLimit(40), async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim() ? req.query.projectId.trim() : 'default';
+  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!filePath) {
+    res.status(400).json({ error: 'Provide a relative file path.' });
+    return;
+  }
+  const result = await deleteWorkspaceFile(ownerId, projectId, filePath);
+  if (!result.ok) {
+    res.status(400).json(result);
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/workspace/lint', optionalAuth, rateLimit(60), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    projectId: z.string().min(1).max(128).default('default'),
+    path: z.string().min(1).max(300),
+    content: z.string().max(500_000).optional(),
+    startLine: z.number().int().min(1).optional(),
+    endLine: z.number().int().min(1).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid file path to lint.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  let content = parsed.data.content;
+  if (content === undefined) {
+    const file = await readWorkspaceFile(ownerId, parsed.data.projectId, parsed.data.path);
+    if ('error' in file) {
+      res.status(404).json(file);
+      return;
+    }
+    content = file.content;
+  }
+  const report = await lintCodeContent({
+    filePath: parsed.data.path,
+    content,
+    startLine: parsed.data.startLine,
+    endLine: parsed.data.endLine,
+  });
+  res.json(report);
+});
+
+app.post('/api/workspace/sync-from-zip', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    projectId: z.string().min(1).max(128).default('default'),
+    archiveId: z.string().min(1).max(128),
+    cleanFirst: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid archiveId.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = await syncZipArchiveToWorkspace(ownerId, parsed.data.projectId, parsed.data.archiveId, {
+    cleanFirst: parsed.data.cleanFirst,
+  });
+  if (!result.ok) {
+    res.status(404).json(result);
+    return;
+  }
+  res.json(result);
+});
+
+app.get('/api/workspace/file/download', optionalAuth, async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim() ? req.query.projectId.trim() : 'default';
+  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+  if (!filePath) {
+    res.status(400).json({ error: 'Provide a relative file path.' });
+    return;
+  }
+  const file = await getWorkspaceFileForDownload(ownerId, projectId, filePath);
+  if (!file) {
+    res.status(404).json({ error: 'File not found or blocked.' });
+    return;
+  }
+  res.setHeader('Content-Type', file.contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${file.filename.replace(/"/g, '')}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(file.buffer);
+});
+
+app.get('/api/workspace/export', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const projectId = typeof req.query.projectId === 'string' && req.query.projectId.trim() ? req.query.projectId.trim() : 'default';
+  try {
+    const packed = await exportWorkspaceToZipBuffer(ownerId, projectId);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${packed.filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(packed.buffer);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Workspace export failed.' });
+  }
+});
+
+// Real Static Build (esbuild) & Sandboxed Live Preview routes
+app.post('/api/build/static', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    projectId: z.string().min(1).max(128).default('default'),
+    entryPoint: z.string().max(300).optional(),
+    archiveId: z.string().max(128).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid build request.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  if (parsed.data.archiveId) {
+    const synced = await syncZipArchiveToWorkspace(ownerId, parsed.data.projectId, parsed.data.archiveId);
+    if (!synced.ok) {
+      res.status(404).json(synced);
+      return;
+    }
+  }
+  const record = await runStaticBuild({
+    ownerId,
+    projectId: parsed.data.projectId,
+    entryPoint: parsed.data.entryPoint,
+  });
+  res.status(record.status === 'succeeded' ? 200 : 422).json(toPublicBuildSummary(record));
+});
+
+// Pure Static Multi-File Website Builder (HTML/CSS/JS + JSON/SH/MD/etc.)
+app.post('/api/website/validate', optionalAuth, rateLimit(25), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    projectId: z.string().min(1).max(128).default('default'),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid website validation request.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const structure = await validateStaticSiteStructure({
+    ownerId,
+    projectId: parsed.data.projectId,
+  });
+  const lint = await debugAndLintStaticSite({
+    ownerId,
+    projectId: parsed.data.projectId,
+    structure,
+  });
+  res.json({ ok: structure.ok && lint.ok, structure, lint });
+});
+
+app.post('/api/website/build', optionalAuth, rateLimit(15), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    projectId: z.string().min(1).max(128).default('default'),
+    title: z.string().min(1).max(120).optional(),
+    cleanWorkspace: z.boolean().optional(),
+    files: z
+      .array(
+        z.object({
+          path: z.string().min(1).max(260),
+          content: z.string().max(250_000),
+        }),
+      )
+      .max(60)
+      .optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid static website build request.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = await buildAndPackageStaticWebsite({
+    ownerId,
+    projectId: parsed.data.projectId,
+    title: parsed.data.title,
+    files: parsed.data.files,
+    cleanWorkspace: parsed.data.cleanWorkspace,
+  });
+  res.status(result.build?.status === 'succeeded' ? 200 : 422).json(result);
+});
+
+app.get('/api/build/:buildId/status', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const rec = getStaticBuild(String(req.params.buildId || ''), ownerId);
+  if (!rec) {
+    res.status(404).json({ error: 'Build not found or expired.' });
+    return;
+  }
+  res.json(toPublicBuildSummary(rec));
+});
+
+app.get('/api/build/:buildId/download', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const packed = await buildDistZipBuffer(String(req.params.buildId || ''), ownerId);
+  if (!packed) {
+    res.status(404).json({ error: 'Static build output not found or expired.' });
+    return;
+  }
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${packed.filename}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(packed.buffer);
+});
+
+app.get(/^\/api\/preview\/([^/]+)(?:\/(.*))?$/, async (req, res) => {
+  const buildId = String(req.params[0] || '');
+  const subPath = String(req.params[1] || 'index.html');
+  const asset = await readPreviewAsset(buildId, subPath);
+  if (!asset) {
+    res.status(404).send('Preview asset not found or build expired.');
+    return;
+  }
+  res.setHeader('Content-Type', asset.contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https:;",
+  );
+  res.send(asset.buffer);
+});
+
+// Honest Secrets Manager (never returns plaintext secret values!)
+app.get('/api/secrets', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  res.json({
+    storage: getSecretsStorageStatus(),
+    secrets: listOwnerSecrets(ownerId),
+  });
+});
+
+app.post('/api/secrets', optionalAuth, rateLimit(30), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    name: z.string().min(2).max(64),
+    value: z.string().min(1).max(8192),
+    scope: z.enum(['workspace', 'supabase', 'api']).optional(),
+    description: z.string().max(160).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid secret name and non-empty value.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = upsertOwnerSecret({ ownerId, ...parsed.data });
+  if (!result.ok) {
+    res.status(400).json(result);
+    return;
+  }
+  res.json({
+    ...result,
+    storage: getSecretsStorageStatus(),
+  });
+});
+
+app.patch('/api/secrets/:id', optionalAuth, rateLimit(30), (req: AuthedRequest, res) => {
+  const schema = z.object({
+    enabled: z.boolean().optional(),
+    description: z.string().max(160).optional(),
+    value: z.string().min(1).max(8192).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid secret update payload.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = updateOwnerSecretMeta(ownerId, String(req.params.id || ''), parsed.data);
+  if (!result.ok) {
+    res.status(404).json(result);
+    return;
+  }
+  res.json(result);
+});
+
+app.delete('/api/secrets/:id', optionalAuth, rateLimit(30), (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const deleted = deleteOwnerSecret(ownerId, String(req.params.id || ''));
+  if (!deleted) {
+    res.status(404).json({ error: 'Secret not found.' });
+    return;
+  }
+  res.json({ deleted: true });
+});
+
+// Real Backend Status, SSRF-safe API Probe & Supabase PAT Management API bridge
+app.get('/api/backend/status', optionalAuth, rateLimit(30), async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const status = await getRealBackendStatus(ownerId);
+  res.json(status);
+});
+
+app.post('/api/backend/probe', optionalAuth, rateLimit(25), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    url: z.string().min(4).max(1000),
+    method: z.enum(['GET', 'HEAD', 'POST']).optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+    body: z.string().max(64_000).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid public URL.' });
+    return;
+  }
+  const result = await probeCustomPublicApi(parsed.data);
+  res.status(result.error && result.statusCode === null ? 400 : 200).json(result);
+});
+
+app.post('/api/backend/supabase/projects', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const pat = typeof req.headers['x-supabase-pat'] === 'string' ? req.headers['x-supabase-pat'] : undefined;
+  const result = await listSupabaseProjects(ownerId, pat);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json({ projects: result.data });
+});
+
+app.post('/api/backend/supabase/functions', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const schema = z.object({ projectRef: z.string().min(12).max(32) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid Supabase projectRef.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const pat = typeof req.headers['x-supabase-pat'] === 'string' ? req.headers['x-supabase-pat'] : undefined;
+  const result = await listSupabaseFunctions(ownerId, parsed.data.projectRef, pat);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json({ functions: result.data });
+});
+
+app.post('/api/backend/supabase/secrets', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const schema = z.object({ projectRef: z.string().min(12).max(32) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid Supabase projectRef.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const pat = typeof req.headers['x-supabase-pat'] === 'string' ? req.headers['x-supabase-pat'] : undefined;
+  const result = await listSupabaseSecrets(ownerId, parsed.data.projectRef, pat);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json({ secrets: result.data });
+});
+
+app.post('/api/backend/supabase/secrets/set', optionalAuth, rateLimit(15), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    projectRef: z.string().min(12).max(32),
+    secrets: z.array(z.object({ name: z.string().min(2).max(64), value: z.string().min(1).max(8192) })).min(1).max(20),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide valid projectRef and secret entries.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const pat = typeof req.headers['x-supabase-pat'] === 'string' ? req.headers['x-supabase-pat'] : undefined;
+  const result = await setSupabaseSecrets(ownerId, parsed.data.projectRef, parsed.data.secrets, pat);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json({ ok: true, updatedCount: parsed.data.secrets.length });
+});
+
+app.delete('/api/backend/supabase/secrets', optionalAuth, rateLimit(15), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    projectRef: z.string().min(12).max(32),
+    names: z.array(z.string().min(2).max(64)).min(1).max(20),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide valid projectRef and secret names.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const pat = typeof req.headers['x-supabase-pat'] === 'string' ? req.headers['x-supabase-pat'] : undefined;
+  const result = await deleteSupabaseSecrets(ownerId, parsed.data.projectRef, parsed.data.names, pat);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.json({ ok: true, deletedCount: parsed.data.names.length });
 });
 
 // AES-256-GCM Secret Vault encryption endpoint (never returns plaintext back)
@@ -877,6 +1522,341 @@ app.post('/api/export/zip', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'ZIP export failed.' });
   }
+});
+
+// ── 28-Skill Registry (read-only metadata with honest status) ──
+app.get('/api/skills', (req, res) => {
+  const status = typeof req.query.status === 'string' ? (req.query.status as SkillStatus) : undefined;
+  const skills = listSkills(status);
+  res.json({ total: skills.length, skills });
+});
+
+// ── Mode A: Real Public GitHub Clone, Edit, Diff, Rollback & Secret-Free ZIP Export ──
+app.get('/api/git/clones', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  res.json({ clones: listClonedReposForOwner(ownerId) });
+});
+
+app.post('/api/git/clone', optionalAuth, rateLimit(10), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    repoUrl: z.string().min(5).max(300),
+    branch: z.string().max(160).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid public GitHub repository URL.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  try {
+    const rec = await clonePublicGitHubRepo({
+      ownerId,
+      repoUrl: parsed.data.repoUrl,
+      branch: parsed.data.branch,
+    });
+    res.status(201).json(toPublicCloneSummary(rec));
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Git clone failed.' });
+  }
+});
+
+app.get('/api/git/:cloneId', optionalAuth, (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const rec = getClonedRepo(String(req.params.cloneId), ownerId);
+  if (!rec) {
+    res.status(404).json({ error: 'Cloned repository not found or expired.' });
+    return;
+  }
+  res.json(toPublicCloneSummary(rec));
+});
+
+app.get('/api/git/:cloneId/file', optionalAuth, async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+  const result = await readClonedFile(String(req.params.cloneId), ownerId, filePath);
+  if ('error' in result) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.put('/api/git/:cloneId/file', optionalAuth, async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    path: z.string().min(1).max(300),
+    content: z.string().max(500_000),
+    summary: z.string().max(200).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid file update payload.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = await writeClonedFile(String(req.params.cloneId), ownerId, parsed.data.path, parsed.data.content, parsed.data.summary);
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.delete('/api/git/:cloneId/file', optionalAuth, async (req: AuthedRequest, res) => {
+  const filePath = typeof req.query.path === 'string' ? req.query.path : '';
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = await deleteClonedFile(String(req.params.cloneId), ownerId, filePath);
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.get('/api/git/:cloneId/diff', optionalAuth, async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = await getClonedRepoGitDiff(String(req.params.cloneId), ownerId);
+  if (!result.ok) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/git/:cloneId/rollback', optionalAuth, async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = await restoreClonedRepoToOriginal(String(req.params.cloneId), ownerId);
+  if (!result.ok) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json(result);
+});
+
+app.get('/api/git/:cloneId/export', optionalAuth, async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const result = await exportClonedRepoToZip(String(req.params.cloneId), ownerId);
+  if (!result.ok) {
+    res.status(404).json({ error: result.error });
+    return;
+  }
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+  res.setHeader('X-Excluded-Secrets', String(result.excludedSecrets.length));
+  res.send(result.buffer);
+});
+
+app.delete('/api/git/:cloneId', optionalAuth, async (req: AuthedRequest, res) => {
+  const ownerId = req.user?.uid || 'public-preview';
+  const deleted = await deleteClonedRepo(String(req.params.cloneId), ownerId);
+  res.json({ deleted });
+});
+
+// ── Deep SEO Intelligence, Schema Validation, Competitor Gap, Strategy & Autonomous Fixes ──
+app.post('/api/seo/schema', rateLimit(20), async (req, res) => {
+  const schema = z.object({
+    url: z.string().min(4).max(500).optional(),
+    html: z.string().max(1_500_000).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success || (!parsed.data.html && !parsed.data.url)) {
+    res.status(400).json({ error: 'Provide raw html or a public url to validate structured data.' });
+    return;
+  }
+  try {
+    let html = parsed.data.html || '';
+    const targetUrl = parsed.data.url || 'https://example.local/';
+    if (!html && parsed.data.url) {
+      const crawled = await crawlWebsite({ url: parsed.data.url, maxPages: 1, maxDepth: 0 });
+      const p0 = crawled.pages[0];
+      res.json({
+        url: crawled.targetUrl,
+        detectedTypes: p0?.structuredDataTypes || [],
+        count: p0?.structuredDataCount || 0,
+        valid: p0?.structuredDataValid || false,
+        errors: p0?.structuredDataErrors || [],
+        note: 'Fetched live page metadata via SSRF-safe crawler. Pass raw HTML for full Microdata/RDFa property validation.',
+      });
+      return;
+    }
+    res.json(validateStructuredDataFromHtml(html, targetUrl));
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Schema validation failed.' });
+  }
+});
+
+app.post('/api/seo/intelligence', optionalAuth, rateLimit(12), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    url: z.string().min(4).max(500),
+    competitorUrls: z.array(z.string().min(4).max(500)).max(3).optional(),
+    maxPages: z.number().int().min(1).max(10).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide a valid target URL (and up to 3 competitor URLs).' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  try {
+    const targetCrawl = await crawlWebsite({
+      url: parsed.data.url,
+      maxPages: parsed.data.maxPages ?? 4,
+      maxDepth: 1,
+      delayMs: 200,
+    });
+    const keywords = buildKeywordIntelligence(targetCrawl.pages, targetCrawl.targetUrl);
+    const competitors: Array<{ url: string; pages: typeof targetCrawl.pages }> = [];
+    for (const cUrl of parsed.data.competitorUrls || []) {
+      try {
+        const cCrawl = await crawlWebsite({ url: cUrl, maxPages: 3, maxDepth: 1, delayMs: 200 });
+        competitors.push({ url: cCrawl.targetUrl, pages: cCrawl.pages });
+      } catch {
+        // Skip unreachable competitor cleanly without fabricating data
+      }
+    }
+    const competitorGap = competitors.length > 0
+      ? compareTargetAgainstCompetitors({ targetUrl: targetCrawl.targetUrl, targetPages: targetCrawl.pages, competitors })
+      : undefined;
+    const strategy = buildSeoStrategy({ audit: targetCrawl.audit, keywords, competitorGap });
+    const snapshot = recordCrawlSnapshot(ownerId, targetCrawl.audit);
+    res.json({
+      crawl: targetCrawl,
+      keywords,
+      competitorGap: competitorGap ?? null,
+      strategy,
+      snapshot,
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'SEO intelligence run failed.' });
+  }
+});
+
+app.post('/api/seo/implement', optionalAuth, rateLimit(15), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    target: z.enum(['clone', 'workspace']),
+    targetId: z.string().min(1).max(128),
+    canonicalUrl: z.string().min(6).max(500),
+    siteName: z.string().min(1).max(120),
+    description: z.string().min(5).max(320),
+    htmlPath: z.string().max(300).optional(),
+    routes: z.array(z.string().max(200)).max(200).optional(),
+    createRobotsAndSitemap: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid SEO implementation payload.' });
+    return;
+  }
+  const ownerId = req.user?.uid || 'public-preview';
+  try {
+    const result = await applyAutonomousSeoFixes({
+      ...parsed.data,
+      ownerId,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'SEO implementation failed.' });
+  }
+});
+
+app.post('/api/reports/export', rateLimit(20), async (req, res) => {
+  const schema = z.object({
+    url: z.string().min(4).max(500),
+    format: z.enum(['markdown', 'json', 'csv']).default('markdown'),
+    maxPages: z.number().int().min(1).max(8).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Provide url and format (markdown, json, or csv).' });
+    return;
+  }
+  try {
+    const crawl = await crawlWebsite({ url: parsed.data.url, maxPages: parsed.data.maxPages ?? 3, maxDepth: 1 });
+    const keywords = buildKeywordIntelligence(crawl.pages, crawl.targetUrl);
+    const strategy = buildSeoStrategy({ audit: crawl.audit, keywords });
+    const exported = exportAuditReport({ audit: crawl.audit, format: parsed.data.format, strategy });
+    res.setHeader('Content-Type', exported.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${exported.filename}"`);
+    res.send(exported.content);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Report export failed.' });
+  }
+});
+
+// ── Specialized Management Agents (Firebase Hosting SEO, Supabase Schema/RLS, Env/Secrets, Monitoring) ──
+app.post('/api/firebase/audit', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    source: z.enum(['clone', 'workspace', 'zip-archive', 'current-repo']).default('current-repo'),
+    targetId: z.string().max(128).optional(),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid Firebase audit request.' });
+    return;
+  }
+  try {
+    const report = await auditFirebaseHostingConfig({
+      source: parsed.data.source,
+      ownerId: req.user?.uid || 'public-preview',
+      targetId: parsed.data.targetId,
+    });
+    res.json(report);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Firebase audit failed.' });
+  }
+});
+
+app.post('/api/supabase/audit', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    source: z.enum(['clone', 'workspace', 'zip-archive', 'current-repo']).default('current-repo'),
+    targetId: z.string().max(128).optional(),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid Supabase audit request.' });
+    return;
+  }
+  try {
+    const report = await auditSupabaseProjectSource({
+      source: parsed.data.source,
+      ownerId: req.user?.uid || 'public-preview',
+      targetId: parsed.data.targetId,
+    });
+    res.json(report);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Supabase audit failed.' });
+  }
+});
+
+app.post('/api/env/audit', optionalAuth, rateLimit(20), async (req: AuthedRequest, res) => {
+  const schema = z.object({
+    source: z.enum(['clone', 'workspace', 'zip-archive', 'current-repo']).default('current-repo'),
+    targetId: z.string().max(128).optional(),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid environment audit request.' });
+    return;
+  }
+  try {
+    const report = await auditEnvironmentAndSecrets({
+      source: parsed.data.source,
+      ownerId: req.user?.uid || 'public-preview',
+      targetId: parsed.data.targetId,
+    });
+    res.json(report);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Environment audit failed.' });
+  }
+});
+
+app.get('/api/monitoring/status', optionalAuth, (req: AuthedRequest, res) => {
+  const url = typeof req.query.url === 'string' ? req.query.url : '';
+  const ownerId = req.user?.uid || 'public-preview';
+  res.json({
+    integrations: getSearchIntegrationsStatus(),
+    crawlComparison: url ? compareLatestCrawlSnapshots(ownerId, url) : null,
+    internalTasksCount: listProjectWorkItems(ownerId, String(req.query.projectId || 'default')).length,
+  });
 });
 
 // Mount Vite in dev or serve built dist/ in production

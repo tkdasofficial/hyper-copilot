@@ -1,3 +1,5 @@
+import { PUBLIC_CONFIG } from '../supabase/config/index.ts';
+
 export interface RepoFileEntry {
   path: string;
   size: number;
@@ -171,3 +173,171 @@ export async function fetchPublicGitHubFile(
   const text = await res.text();
   return text.slice(0, 250_000);
 }
+
+export type GitHubEdgeAction =
+  | 'status'
+  | 'list_repos'
+  | 'create_repo'
+  | 'update_repo'
+  | 'inspect_repo'
+  | 'list_collaborators'
+  | 'read_file'
+  | 'write_file'
+  | 'delete_file'
+  | 'batch_commit'
+  | 'list_branches'
+  | 'create_branch'
+  | 'list_commits'
+  | 'get_commit'
+  | 'compare_refs'
+  | 'search_code'
+  | 'list_gists'
+  | 'get_gist'
+  | 'create_gist'
+  | 'list_issues'
+  | 'get_issue'
+  | 'create_issue'
+  | 'update_issue'
+  | 'list_issue_comments'
+  | 'comment_issue'
+  | 'list_labels'
+  | 'create_label'
+  | 'list_milestones'
+  | 'create_milestone'
+  | 'list_pulls'
+  | 'get_pull'
+  | 'list_pull_files'
+  | 'create_pull_request'
+  | 'update_pull'
+  | 'review_pull'
+  | 'merge_pull'
+  | 'list_releases'
+  | 'create_release'
+  | 'bootstrap_runner'
+  | 'list_workflows'
+  | 'trigger_workflow'
+  | 'list_workflow_runs'
+  | 'get_workflow_run'
+  | 'get_workflow_logs'
+  | 'cancel_workflow_run'
+  | 'rerun_workflow_run';
+
+export interface GitHubEdgeResult<T = Record<string, unknown>> {
+  ok: boolean;
+  deployed: boolean;
+  statusCode: number | null;
+  data?: T;
+  error?: string;
+}
+
+export function getGitHubFunctionUrl(): string {
+  return process.env.SUPABASE_GITHUB_FUNCTION_URL?.trim() || PUBLIC_CONFIG.SUPABASE_GITHUB_FUNCTION_URL;
+}
+
+/**
+ * Calls the deployed Supabase Edge Function `github`, which reads `GITHUB_PAT`
+ * strictly from Supabase Secrets. Never sends or logs any GitHub token from Node.
+ */
+export async function callGitHubEdgeFunction<T = Record<string, unknown>>(
+  payload: { action: GitHubEdgeAction } & Record<string, unknown>,
+  timeoutMs = 15_000,
+): Promise<GitHubEdgeResult<T>> {
+  const url = getGitHubFunctionUrl();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: ctrl.signal,
+    });
+    const raw = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      parsed = {};
+    }
+
+    if (res.status === 404) {
+      return {
+        ok: false,
+        deployed: false,
+        statusCode: 404,
+        error: 'Supabase Edge Function "github" is not deployed yet (HTTP 404). Deploy supabase/functions/github/index.ts to use GITHUB_PAT from Supabase Secrets.',
+      };
+    }
+
+    if (!res.ok || parsed.ok === false) {
+      return {
+        ok: false,
+        deployed: true,
+        statusCode: res.status,
+        error: typeof parsed.error === 'string' && parsed.error
+          ? parsed.error
+          : `GitHub Edge Function returned HTTP ${res.status}.`,
+      };
+    }
+
+    return {
+      ok: true,
+      deployed: true,
+      statusCode: res.status,
+      data: parsed as T,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      deployed: false,
+      statusCode: null,
+      error: err instanceof Error ? err.message : 'Could not reach GitHub Edge Function.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function inspectGitHubRepoSmart(input: string): Promise<RepoInspection & { authenticated?: boolean; private?: boolean }> {
+  const parsed = parseGitHubRepoInput(input);
+  if (!parsed) {
+    throw new Error('Provide a valid GitHub repository URL or owner/repo.');
+  }
+  const edge = await callGitHubEdgeFunction<RepoInspection & { authenticated?: boolean; private?: boolean }>({
+    action: 'inspect_repo',
+    owner: parsed.owner,
+    repo: parsed.repo,
+  });
+  if (edge.ok && edge.data) {
+    return edge.data;
+  }
+  // Honest fallback to unauthenticated public API only when Edge Function is not deployed yet
+  if (!edge.deployed) {
+    return inspectPublicGitHubRepo(input);
+  }
+  throw new Error(edge.error || `Could not inspect ${parsed.owner}/${parsed.repo}.`);
+}
+
+export async function fetchGitHubFileSmart(
+  owner: string,
+  repo: string,
+  branch: string,
+  filePath: string,
+): Promise<{ content: string; authenticated: boolean }> {
+  const edge = await callGitHubEdgeFunction<{ content?: string }>({
+    action: 'read_file',
+    owner,
+    repo,
+    branch,
+    path: filePath,
+  });
+  if (edge.ok && typeof edge.data?.content === 'string') {
+    return { content: edge.data.content, authenticated: true };
+  }
+  if (!edge.deployed) {
+    const content = await fetchPublicGitHubFile(owner, repo, branch, filePath);
+    return { content, authenticated: false };
+  }
+  throw new Error(edge.error || `Could not read ${filePath}.`);
+}
+

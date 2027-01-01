@@ -20,16 +20,35 @@
 - `src/App.tsx` — Root shell, `GlobalTapRipple`, transformed global header, mounts `AgentChatView` and `ArtifactsView`.
 - `src/views/AgentChatView.tsx` — Primary Chat-First interface, composer, `.zip` upload to `/api/zip/extract`, per-conversation `archiveId` binding, 200 cps typewriter reveal, bottom action bar.
 - `src/views/ArtifactsView.tsx` — Saved outputs, previews, reports, and data tables extracted from conversations/audits.
-- `src/components/ArchiveManagerDrawer.tsx` — Chat-first modal drawer for managing active uploaded ZIP archives (browse/edit/create/rename/delete/search files, view diff vs original, undo, single-file download, repack ZIP).
+- `src/components/DynamicActionBar.tsx` — Purely read-only dynamic response buttons inside assistant messages (`download`, read-only `view_code` modal, sandboxed `open_preview` live iframe modal with desktop/mobile width toggle). Zero manual workbench tabs or edit drawers.
 - `src/components/Sidebar.tsx` — Drawer navigation (`New chat`, `Search`, `Artifacts`, recent chats).
 - `src/components/ProfileMenu.tsx` — Portalized (`z-[9999]`) profile/theme menu with backdrop shield.
 - `src/lib/workspaceContext.tsx` — Theme, local projects/conversations (`localStorage`, including persisted `archiveMeta`), SSE streaming client (`sendAgentMessage` with optional `archiveId`). No Firebase dependency.
-- `server.ts` — Express server (port 3000), health, crawl/diagnose, agent chat/SSE endpoints (use `res.on('close')` guarded by `!res.writableEnded`, never `req.on('close')`), backend ZIP management/download/repack endpoints, ZIP export, Vite dev middleware.
+- `server.ts` — Express server (port 3000), health, crawl/diagnose, agent chat/SSE endpoints (use `res.on('close')` guarded by `!res.writableEnded`, never `req.on('close')`), sandbox terminal, workspace CRUD/lint, static build/preview, secrets manager, backend diagnostics/API probe/Supabase PAT routes, backend ZIP management/download/repack endpoints, Vite dev middleware.
+- `server/workspaceService.ts` — Owner-scoped sandbox filesystem CRUD, targeted line-range patching with unified diff, ZIP sync, download/export, and real `esbuild` + static-rule code-linting.
+- `server/staticBuildService.ts` — Real `esbuild` static build engine, dist ZIP export, and sandboxed preview asset server (`/api/preview/:buildId/*`).
+- `server/secretsAndBackendService.ts` — Honest Secrets Manager (`aes-256-gcm` vs `session-memory`), live Edge Function status probes, SSRF-safe public API probe, and Supabase Management API PAT bridge.
 - `server/zipService.ts` — Safe backend ZIP extraction, owner-scoped store (2h TTL, bounded), binary asset preservation (12 MB cap), read/search/write/patch/rename/delete/diff/undo/repack/download engine, static codebase/source analyzer, secret redaction, AI context builder (`buildArchiveContextForAI`), and `zod`-validated `json:archive-ops` executor (`parseAndExecuteArchiveOps`).
-- `server/autonomousOrchestrator.ts` — Multi-stage SSE orchestrator (domain diagnostics, crawl/SEO audit, GitHub inspect, uploaded ZIP reading/analysis/debugging/modification, sandbox checks, research, safety approval gate, final report).
+- `server/platformOps.ts` — Chat-only platform operations engine (`detectsPlatformOpIntent`, `buildPlatformContextForAI`, `runDirectPromptCapabilities`, and `zod`-validated `parseAndExecutePlatformOps` for `json:platform-ops` blocks across workspace CRUD/patch/lint, static build/preview, sandbox terminal, secrets vault, API probe, and Supabase PAT management; strictly emits read-only `download` / `view_code` / `open_preview` dynamic actions).
+- `server/autonomousOrchestrator.ts` — Multi-stage SSE orchestrator (domain diagnostics, crawl/SEO audit, GitHub inspect, uploaded ZIP reading/analysis/debugging/modification, chat-only platform execution via `server/platformOps.ts`, sandbox checks, research, safety approval gate, read-only `dynamicActions`, final report).
 - `server/achievementEngine.ts` — Intent classification (`analyzeTaskIntent`) and evidence-verified deduplicated achievement detection.
+- `server/github.ts` — Smart GitHub bridge (`callGitHubEdgeFunction`, `inspectGitHubRepoSmart`, `fetchGitHubFileSmart`) using `SUPABASE_GITHUB_FUNCTION_URL` when deployed and falling back honestly to public GitHub API for read-only public inspection when undeployed.
 - `server/supabaseChat.ts` — Client bridge to deployed Supabase Edge Function (`supabase/functions/chat/index.ts`).
+- `server/sandboxRunner.ts` & `server/terminalPolicy.ts` — Allowlisted local sandbox command runner (`supabase`, `python3`, `pip`, `npm`, `pnpm`, `yarn`, `bun`, `tsc`, `tsx`, 90s max timeout, local `node_modules/.bin` resolution, secret redaction) plus validated `runPackageInstall`.
+- `server/terminalRunner.ts` — Live runtime environment prober (`GET /api/terminal/env`) and smart natural-language terminal/install prompt runner (`install supabase cli`, `install python`, `npm install <pkg>`, `pip install <pkg>`, honest non-root Cloud Runner handoff).
+- `server/toolRegistry.ts` — Modular Zod-validated tool registry (`GET /api/tools`) documenting permissions, environments, timeouts, retry policies, and security classes.
+- `server/deploymentService.ts` — Read-only deployment readiness & provider adapter inspector (`POST /api/deploy/inspect`), separating Supabase backend from optional `firebase.json` hosting.
+- `server/platformStats.ts` — Honest runtime task/tool execution metrics snapshot (`GET /api/metrics`).
+- `server/gitCloneService.ts` — Mode A real public GitHub clone (`shell: false`), architecture/rendering strategy detection, safe edit, rollback, `git diff`, and secret-free ZIP export (`/api/git/*`).
+- `server/seoIntelligence.ts` — Deep Schema.org validator (JSON-LD/Microdata/RDFa), zero-fabrication keyword intelligence & cannibalization, competitor gap analyzer, and prioritized SEO strategy engine.
+- `server/seoImplementer.ts` — Autonomous SEO HTML/robots.txt/sitemap.xml patcher with before/after verification and Markdown/JSON/CSV report exporters.
+- `server/managementAgents.ts` — Firebase Hosting SEO auditor, Supabase migration/RLS/SEO auditor (including PL/pgSQL `FOREACH` RLS loops), secret/env reference scanner (never prints values), internal task tracker, and honest GSC/GA4/crawl-delta monitoring.
+- `server/skillRegistry.ts` — Complete 28-skill registry (`GET /api/skills`) with schemas, permissions, tools, error handling, verification rules, and honest `live`/`partial`/`requires_external_credentials` status.
+- `.github/workflows/ci.yml` — Least-privilege GitHub Actions CI (`tsc --noEmit`, `npm test`, `npm run build`, secret pattern scan).
 - `supabase/functions/file-processor/index.ts` — Deployed Supabase Edge Function for structured/text file processing.
+- `supabase/functions/github/index.ts` — Full-capability Supabase Edge Function reading `GITHUB_PAT` strictly from Supabase Secrets: (1) **Cloud Terminal Runner** via GitHub Actions (`bootstrap_runner`, `list_workflows`, `trigger_workflow`, `list_workflow_runs`, `get_workflow_run`, `get_workflow_logs` with cross-origin-safe redirect stripping, `cancel_workflow_run`, `rerun_workflow_run`), (2) **Project Management** (create/update repos, issues, comments, labels, milestones, PRs, reviews, merges, releases, collaborators), and (3) **Code & Git Management** (read/write/delete, atomic multi-file `batch_commit`, branches, commits, compare diffs, code search, gists). Blocks secret files, destructive repo/branch deletion, and force-push; redacts secret tokens in all outputs.
+- `supabase/migrations/20261231000002_performance_indexes.sql` — Non-destructive additive composite indexes for user-scoped queries.
+- `supabase/migrations/20261231000003_seo_engineering_engine.sql` — Non-destructive additive SEO engineering schema (11 tables with foreign keys, indexes, and owner RLS; zero raw secrets).
 - `supabase/config/index.ts` — Centralized public non-secret configuration (`PUBLIC_CONFIG`).
 - `ROADMAP.md` — Canonical living product memory (must be updated after **every** edit).
 
@@ -66,7 +85,7 @@
 
 ## 6. Verification Checklist
 Before finishing any task:
-1. Run `npm test` (must pass all unit tests including `server/zipService.test.ts`).
+1. Run `npm test` (must pass all unit tests including `server/zipService.test.ts` and `server/workbench.test.ts`).
 2. Run `compile_applet` and `lint_applet` (`tsc --noEmit`) together.
 3. Restart the dev server (`restart_dev_server`) whenever backend routes change and smoke-test modified endpoints.
 4. **MANDATORY**: After **any** edit is applied, always update `ROADMAP.md` (and `AGENTS.md` if architecture, routes, or rules changed) before ending the turn so persistent AI memory stays accurate.

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { crawlWebsite, diagnoseDomain } from './crawler.ts';
-import { inspectPublicGitHubRepo } from './github.ts';
+import { inspectGitHubRepoSmart } from './github.ts';
 import { runSandboxCommand } from './sandboxRunner.ts';
 import { isGeminiConfigured, type GroundedSource, type ModelTier } from './modelRegistry.ts';
 import { runMasterAgent, type AgentActivityEvent } from './agentOrchestrator.ts';
@@ -13,6 +13,12 @@ import {
   type ArchiveOpResult,
 } from './zipService.ts';
 import {
+  buildPlatformContextForAI,
+  detectsPlatformOpIntent,
+  parseAndExecutePlatformOps,
+  runDirectPromptCapabilities,
+} from './platformOps.ts';
+import {
   analyzeTaskIntent,
   buildInitialAcknowledgement,
   detectAchievementFromEvent,
@@ -21,6 +27,19 @@ import {
   type ExecutionEventRecord,
   type OrchestrationState,
 } from './achievementEngine.ts';
+import {
+  WEBSITE_BUILD_PHASE_LABELS,
+  buildAndPackageStaticWebsite,
+  buildStaticWebsitePromptInstructions,
+  buildStaticWebsiteRepairPrompt,
+  debugAndLintStaticSite,
+  detectsWebsiteBuildIntent,
+  formatWebsiteBuildSummaryMarkdown,
+  parseWebsiteFilesFromAI,
+  validateStaticSiteStructure,
+  writeWebsiteProjectFiles,
+  type WebsiteBuildPhase,
+} from './staticWebsiteBuilder.ts';
 
 export type ChatMessageType =
   | 'normal'
@@ -49,6 +68,17 @@ export interface StreamedMessagePayload {
   archiveDownloads?: ArchiveDownloadArtifact[];
   archiveChanges?: ArchiveOpResult[];
   archiveId?: string;
+  dynamicActions?: Array<{
+    id: string;
+    kind: 'download' | 'view_code' | 'open_preview';
+    label: string;
+    url?: string;
+    filename?: string;
+    path?: string;
+    archiveId?: string;
+    buildId?: string;
+    variant?: 'primary' | 'secondary';
+  }>;
 }
 
 export interface StreamEmitter {
@@ -111,6 +141,16 @@ export function getAutonomousTask(taskId: string, ownerId: string) {
   };
 }
 
+export function listTasksForMetrics() {
+  return Array.from(TASK_STORE.values()).map((t) => ({
+    status: t.status,
+    createdAt: t.createdAt,
+    completedAt: t.completedAt,
+    events: t.events.map((e) => ({ status: e.status })),
+    achievementsCount: t.achievements.length,
+  }));
+}
+
 export function cancelAutonomousTask(taskId: string, ownerId: string): boolean {
   const task = TASK_STORE.get(taskId);
   if (!task || task.ownerId !== ownerId) return false;
@@ -150,6 +190,14 @@ function recordEvent(task: DurableTaskRecord, event: AgentActivityEvent, emitter
   task.events.push(event);
   saveTask(task);
   emitter.send('internal_event', { event });
+}
+
+function emitStatusPhase(emitter: StreamEmitter, phase: WebsiteBuildPhase | 'crawling' | 'analyzing' | 'researching' | 'inspecting' | 'writing', label?: string) {
+  const defaultLabel =
+    Object.prototype.hasOwnProperty.call(WEBSITE_BUILD_PHASE_LABELS, phase)
+      ? WEBSITE_BUILD_PHASE_LABELS[phase as WebsiteBuildPhase]
+      : phase;
+  emitter.send('status_phase', { phase, label: label || defaultLabel });
 }
 
 async function generateAchievementMessage(
@@ -257,6 +305,8 @@ export async function runAutonomousOrchestration(params: {
   };
   saveTask(task);
   params.emitter.send('task_state', { taskId: task.id, status: 'REQUEST_RECEIVED' });
+  // Always emit root "Thinking" status first so user sees what Hyper Copilot is understanding before working logs
+  emitStatusPhase(params.emitter, 'thinking', 'Thinking');
 
   try {
     transition(task, 'REQUEST_ANALYSIS', 'Analyzing task intent', params.emitter);
@@ -293,8 +343,305 @@ export async function runAutonomousOrchestration(params: {
       hasZipArchive: Boolean(attachedArchive),
     });
 
+    const wantsWebsiteBuild = !attachedArchive && detectsWebsiteBuildIntent(params.prompt);
+    const wantsPlatformOps = !wantsWebsiteBuild && detectsPlatformOpIntent(params.prompt);
+
+    // ── Pure Static Multi-File Website Build Path (9-stage animated live status) ──
+    if (wantsWebsiteBuild) {
+      if (checkCancelled(task, params.emitter)) return;
+      emitStatusPhase(params.emitter, 'working', 'Working');
+      transition(task, 'EXECUTION', 'Preparing static website build workspace', params.emitter);
+
+      const requestedTier: ModelTier =
+        params.tier === 'deep' ? 'deep' : params.tier === 'fast' ? 'fast' : 'general';
+
+      emitStatusPhase(params.emitter, 'crafting', 'Crafting');
+      const craftPrompt = buildStaticWebsitePromptInstructions(params.prompt);
+      const tCraft = Date.now();
+      let aiRes;
+      try {
+        aiRes = await callSupabaseChat({
+          action: 'final_report',
+          prompt: craftPrompt,
+          history: params.history,
+          projectContext: params.projectContext,
+          toolContext:
+            'Pure static HTML/CSS/vanilla JS multi-file website generation mode. Output strictly ONE ```json:website-files block containing real, complete, error-free static files.',
+          tier: requestedTier,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (requestedTier !== 'fast' && /timed out|502|504|429/i.test(msg)) {
+          aiRes = await callSupabaseChat({
+            action: 'final_report',
+            prompt: craftPrompt,
+            history: params.history,
+            projectContext: params.projectContext,
+            toolContext:
+              'Pure static HTML/CSS/vanilla JS multi-file website generation mode. Output strictly ONE ```json:website-files block containing real, complete, error-free static files.',
+            tier: 'fast',
+          });
+        } else {
+          throw err;
+        }
+      }
+      if (checkCancelled(task, params.emitter)) return;
+
+      recordEvent(
+        task,
+        {
+          id: makeId('evt'),
+          timestamp: new Date().toISOString(),
+          tool: 'craft_static_website',
+          label: 'Crafted static website architecture',
+          status: 'completed',
+          detail: aiRes.modelUsed || requestedTier,
+          durationMs: Date.now() - tCraft,
+        },
+        params.emitter,
+      );
+
+      emitStatusPhase(params.emitter, 'coding', 'Coding');
+      let parsedSite = parseWebsiteFilesFromAI(aiRes.reply);
+      if (!parsedSite.ok || parsedSite.files.length === 0) {
+        // Honest response if AI did not produce a valid multi-file payload
+        emitStatusPhase(params.emitter, 'delivering', 'Deliver Results');
+        emitMessage(
+          task,
+          {
+            id: makeId('msg'),
+            role: 'assistant',
+            content:
+              `${parsedSite.cleanedReply || aiRes.reply}\n\n*Note: No downloadable static website ZIP or preview was created because the generated output did not include a valid \`json:website-files\` package (${parsedSite.error || 'missing files'}). Ask again with more detail to retry.*`,
+            messageType: 'error_recovery',
+            taskId: task.id,
+            createdAt: new Date().toISOString(),
+            modelUsed: aiRes.modelUsed,
+            events: task.events.length > 0 ? task.events : undefined,
+          },
+          params.emitter,
+        );
+        transition(task, 'COMPLETED', 'Static website build note delivered', params.emitter);
+        task.completedAt = new Date().toISOString();
+        saveTask(task);
+        params.emitter.send('done', { taskId: task.id, status: 'COMPLETED' });
+        return;
+      }
+
+      const siteTitle = parsedSite.title || 'Static Website';
+      let currentFiles = parsedSite.files;
+      let writeRes = await writeWebsiteProjectFiles({
+        ownerId: params.ownerId,
+        projectId: params.projectId,
+        files: currentFiles,
+        cleanWorkspace: true,
+      });
+      if (checkCancelled(task, params.emitter)) return;
+
+      recordEvent(
+        task,
+        {
+          id: makeId('evt'),
+          timestamp: new Date().toISOString(),
+          tool: 'write_website_files',
+          label: `Wrote ${writeRes.written.length} static file(s)`,
+          status: writeRes.written.length > 0 ? 'completed' : 'failed',
+          detail: `${(writeRes.totalBytes / 1024).toFixed(1)} KB${writeRes.rejected.length > 0 ? ` · ${writeRes.rejected.length} rejected` : ''}`,
+          durationMs: 1,
+        },
+        params.emitter,
+      );
+
+      // Step 5: Validating structure & links
+      emitStatusPhase(params.emitter, 'validating', 'Validating');
+      let structure = await validateStaticSiteStructure({
+        ownerId: params.ownerId,
+        projectId: params.projectId,
+      });
+      if (checkCancelled(task, params.emitter)) return;
+
+      // Step 6: Checking Code Quality (accessibility, SEO, security rules, static hygiene)
+      emitStatusPhase(params.emitter, 'checking_quality', 'Checking Code Quality');
+      let lint = await debugAndLintStaticSite({
+        ownerId: params.ownerId,
+        projectId: params.projectId,
+        structure,
+      });
+      if (checkCancelled(task, params.emitter)) return;
+
+      // Step 7: Check For Errors (attempt ONE genuine AI repair pass if errors exist)
+      emitStatusPhase(params.emitter, 'checking_errors', 'Check For Errors');
+      let repaired = false;
+      if (lint.errorCount > 0 || !structure.hasIndexHtml || structure.brokenReferences.length > 0) {
+        try {
+          const repairRes = await callSupabaseChat({
+            action: 'final_report',
+            prompt: buildStaticWebsiteRepairPrompt({
+              originalPrompt: params.prompt,
+              previousFiles: currentFiles,
+              issues: lint.issues,
+            }),
+            projectContext: params.projectContext,
+            toolContext:
+              'Fix the reported static validation/lint errors and return the complete corrected site in ONE ```json:website-files block.',
+            tier: 'fast',
+          });
+          if (checkCancelled(task, params.emitter)) return;
+          const repairedParsed = parseWebsiteFilesFromAI(repairRes.reply);
+          if (repairedParsed.ok && repairedParsed.files.length > 0) {
+            const rewrite = await writeWebsiteProjectFiles({
+              ownerId: params.ownerId,
+              projectId: params.projectId,
+              files: repairedParsed.files,
+              cleanWorkspace: true,
+            });
+            if (rewrite.written.length > 0) {
+              currentFiles = repairedParsed.files;
+              writeRes = rewrite;
+              structure = await validateStaticSiteStructure({
+                ownerId: params.ownerId,
+                projectId: params.projectId,
+              });
+              lint = await debugAndLintStaticSite({
+                ownerId: params.ownerId,
+                projectId: params.projectId,
+                structure,
+              });
+              repaired = true;
+            }
+          }
+        } catch {
+          // Keep original validation/lint findings honestly if repair pass fails
+        }
+      }
+      if (checkCancelled(task, params.emitter)) return;
+
+      recordEvent(
+        task,
+        {
+          id: makeId('evt'),
+          timestamp: new Date().toISOString(),
+          tool: 'validate_and_lint_site',
+          label: 'Validated structure & code quality',
+          status: lint.errorCount === 0 ? 'completed' : 'failed',
+          detail: `${lint.errorCount} error(s) · ${lint.warningCount} warning(s) · quality ${lint.qualityScore}/100${repaired ? ' (repaired)' : ''}`,
+          durationMs: 1,
+        },
+        params.emitter,
+      );
+
+      // Step 8: Check Preview (real static build + preview asset verification + ZIP check)
+      emitStatusPhase(params.emitter, 'checking_preview', 'Check Preview');
+      const built = await buildAndPackageStaticWebsite({
+        ownerId: params.ownerId,
+        projectId: params.projectId,
+        title: siteTitle,
+      });
+      // Carry forward the write results from step 4/7
+      built.writtenFiles = writeRes.written;
+      built.rejectedFiles = writeRes.rejected;
+      if (checkCancelled(task, params.emitter)) return;
+
+      recordEvent(
+        task,
+        {
+          id: makeId('evt'),
+          timestamp: new Date().toISOString(),
+          tool: 'build_static_preview',
+          label: built.previewVerified ? 'Verified live static preview & ZIP' : 'Static preview build check',
+          status: built.previewVerified ? 'completed' : 'failed',
+          detail: built.build
+            ? `${built.build.outputs.length} output(s) · preview ${built.previewByteSize} B`
+            : 'Build failed',
+          durationMs: built.build?.durationMs || 0,
+        },
+        params.emitter,
+      );
+
+      // Step 9: Deliver Results (summary + live preview button + ZIP download button + code viewers)
+      emitStatusPhase(params.emitter, 'delivering', 'Deliver Results');
+      const slug = siteTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'static-website';
+
+      const dynamicActions: NonNullable<StreamedMessagePayload['dynamicActions']> = [];
+      if (built.build?.previewUrl && built.previewVerified) {
+        dynamicActions.push({
+          id: makeId('act'),
+          kind: 'open_preview',
+          label: 'Open Live Preview',
+          url: built.build.previewUrl,
+          buildId: built.build.buildId,
+          variant: 'primary',
+        });
+      }
+      if (built.build?.downloadUrl) {
+        dynamicActions.push({
+          id: makeId('act'),
+          kind: 'download',
+          label: 'Download Website ZIP',
+          url: built.build.downloadUrl,
+          filename: `${slug}.zip`,
+          buildId: built.build.buildId,
+          variant: 'primary',
+        });
+      }
+
+      const keyPaths: string[] = [];
+      const pickFirst = (re: RegExp) => writeRes.written.find((f) => re.test(f.path))?.path;
+      for (const candidate of [
+        pickFirst(/^index\.html$/i),
+        pickFirst(/\.css$/i),
+        pickFirst(/\.m?js$/i),
+        pickFirst(/\.json$/i) || pickFirst(/\.sh$/i) || pickFirst(/\.md$/i),
+      ]) {
+        if (candidate && !keyPaths.includes(candidate)) keyPaths.push(candidate);
+      }
+      for (const filePath of keyPaths.slice(0, 4)) {
+        dynamicActions.push({
+          id: makeId('act'),
+          kind: 'view_code',
+          label: `View ${filePath}`,
+          path: filePath,
+          variant: 'secondary',
+        });
+      }
+
+      const finalMarkdown = formatWebsiteBuildSummaryMarkdown({
+        title: siteTitle,
+        aiIntro: parsedSite.cleanedReply || parsedSite.summary || '',
+        result: built,
+        repaired,
+      });
+
+      emitMessage(
+        task,
+        {
+          id: makeId('msg'),
+          role: 'assistant',
+          content: finalMarkdown,
+          messageType: 'final_report',
+          taskId: task.id,
+          createdAt: new Date().toISOString(),
+          modelUsed: aiRes.modelUsed,
+          events: task.events.length > 0 ? task.events : undefined,
+          dynamicActions: dynamicActions.length > 0 ? dynamicActions : undefined,
+        },
+        params.emitter,
+      );
+
+      transition(task, 'COMPLETED', 'Static website build delivered', params.emitter);
+      task.completedAt = new Date().toISOString();
+      saveTask(task);
+      params.emitter.send('done', { taskId: task.id, status: 'COMPLETED' });
+      return;
+    }
+
     // ── Simple Question Path: zero artificial progress messages! ──
-    if (!intent.isMultiStage) {
+    if (!intent.isMultiStage && !wantsPlatformOps) {
+      emitStatusPhase(params.emitter, 'writing', 'Writing');
       transition(task, 'EXECUTION', 'Generating conversational reply', params.emitter);
       if (isGeminiConfigured()) {
         const res = await runMasterAgent({
@@ -617,7 +964,7 @@ export async function runAutonomousOrchestration(params: {
       transition(task, 'CONTINUED_EXECUTION', 'Inspecting repository structure', params.emitter);
       const t0 = Date.now();
       try {
-        const repoData = await inspectPublicGitHubRepo(intent.extractedGitHubUrl);
+        const repoData = await inspectGitHubRepoSmart(intent.extractedGitHubUrl);
         const durationMs = Date.now() - t0;
         const evtId = makeId('evt');
         recordEvent(
@@ -896,13 +1243,49 @@ export async function runAutonomousOrchestration(params: {
       );
     }
 
+    // 6.5 Real Chat-First Platform Operations (workspace CRUD, line-range patch, lint, static build/preview, terminal, secrets, backend/API/PAT)
+    let platformDirectActions: NonNullable<StreamedMessagePayload['dynamicActions']> = [];
+    const platformChangeRows: ArchiveOpResult[] = [];
+    if (wantsPlatformOps && !checkCancelled(task, params.emitter)) {
+      const direct = await runDirectPromptCapabilities({
+        ownerId: params.ownerId,
+        projectId: params.projectId,
+        prompt: params.prompt,
+        archiveId: attachedArchive?.id,
+      });
+      for (const evt of direct.executedEvents) {
+        recordEvent(
+          task,
+          { id: makeId('evt'), timestamp: new Date().toISOString(), ...evt },
+          params.emitter,
+        );
+      }
+      if (direct.evidenceLines.length > 0) {
+        evidenceSections.push(direct.evidenceLines.join('\n\n'));
+      }
+      for (const r of direct.results) {
+        platformChangeRows.push({ op: r.op, ok: r.ok, message: `${r.label} — ${r.detail}`, linesAdded: r.linesAdded, linesRemoved: r.linesRemoved });
+      }
+      platformDirectActions.push(...direct.dynamicActions);
+
+      const platformCtx = await buildPlatformContextForAI({
+        ownerId: params.ownerId,
+        projectId: params.projectId,
+        userPrompt: params.prompt,
+        archiveId: attachedArchive?.id,
+      });
+      evidenceSections.push(platformCtx);
+    }
+
     // 7. Final Comprehensive Report
     if (checkCancelled(task, params.emitter)) return;
     transition(task, 'FINALIZATION', 'Generating final report', params.emitter);
 
     const finalPrompt = attachedArchive
       ? `${params.prompt}\n\nInstructions for the attached ZIP archive (${attachedArchive.name}, archiveId: ${attachedArchive.id}): Base every finding strictly on the extracted files and static analysis provided in tool context. If this is a codebase or source project, summarize the architecture, stack, entry points, and key modules clearly. If the user asks to debug, review, audit, or fix issues, identify exact root causes with file paths/line numbers. If the user asks to edit, modify, create, patch, rename, delete, undo, repack into a ZIP, or give downloadable individual files, emit a single valid \`\`\`json:archive-ops block so the backend executes the changes directly and attaches verified download links. Never invent files or claim you read files listed as omitted.`
-      : params.prompt;
+      : wantsPlatformOps
+        ? `${params.prompt}\n\nInstructions: This is a pure Chat-First platform with NO manual management UI. Answer truthfully using ONLY the real backend evidence provided in tool context. Never fabricate exit codes, build logs, preview URLs, HTTP statuses, or secret saves. If the user asked to perform a backend/workspace/file/line-patch/lint/build/terminal/secret/API/Supabase action that has not already executed above, emit a single valid \`\`\`json:platform-ops block.`
+        : params.prompt;
 
     const requestedFinalTier: ModelTier = params.tier === 'deep' ? 'deep' : params.tier === 'fast' ? 'fast' : 'general';
     let finalRes;
@@ -977,6 +1360,45 @@ export async function runAutonomousOrchestration(params: {
       new Map([...collectedSources, ...finalRes.sources].map((s) => [s.url, s])).values(),
     );
 
+    const dynamicActions: NonNullable<StreamedMessagePayload['dynamicActions']> = [...platformDirectActions];
+    if (attachedArchive && archiveDownloads && archiveDownloads.length > 0) {
+      for (const dl of archiveDownloads.slice(0, 6)) {
+        if (dl.kind === 'file' && dl.path) {
+          dynamicActions.push({
+            id: makeId('act'),
+            kind: 'view_code',
+            label: `View ${dl.filename}`,
+            path: dl.path,
+            archiveId: attachedArchive.id,
+            variant: 'secondary',
+          });
+        }
+      }
+    }
+
+    if (wantsPlatformOps) {
+      const pOps = await parseAndExecutePlatformOps({
+        ownerId: params.ownerId,
+        projectId: params.projectId,
+        rawReply: finalContent,
+      });
+      finalContent = pOps.cleanedReply;
+      for (const r of pOps.results) {
+        platformChangeRows.push({
+          op: r.op,
+          ok: r.ok,
+          message: `${r.label} — ${r.detail}`,
+          linesAdded: r.linesAdded,
+          linesRemoved: r.linesRemoved,
+        });
+      }
+      if (pOps.dynamicActions.length > 0) {
+        dynamicActions.push(...pOps.dynamicActions);
+      }
+    }
+
+    const mergedChanges = [...(archiveChanges || []), ...platformChangeRows];
+
     emitMessage(
       task,
       {
@@ -990,8 +1412,9 @@ export async function runAutonomousOrchestration(params: {
         sources: dedupedSources,
         events: task.events.length > 0 ? task.events : undefined,
         archiveDownloads,
-        archiveChanges,
+        archiveChanges: mergedChanges.length > 0 ? mergedChanges : undefined,
         archiveId: attachedArchive?.id,
+        dynamicActions: dynamicActions.length > 0 ? dynamicActions : undefined,
       },
       params.emitter,
     );

@@ -260,6 +260,23 @@ export interface ActiveZipMeta {
   excludedSecretsCount: number;
 }
 
+export type DynamicActionKind = 'download' | 'view_code' | 'open_preview';
+
+export interface DynamicResponseAction {
+  id: string;
+  kind: DynamicActionKind;
+  label: string;
+  url?: string;
+  filename?: string;
+  path?: string;
+  archiveId?: string;
+  buildId?: string;
+  command?: string;
+  language?: string;
+  contentPreview?: string;
+  variant?: 'primary' | 'secondary';
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -281,6 +298,7 @@ export interface ChatMessage {
   archiveId?: string;
   archiveDownloads?: ArchiveDownloadArtifact[];
   archiveChanges?: ArchiveOpResult[];
+  dynamicActions?: DynamicResponseAction[];
 }
 
 export interface Conversation {

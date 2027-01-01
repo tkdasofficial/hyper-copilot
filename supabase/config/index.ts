@@ -15,6 +15,7 @@ export const PUBLIC_CONFIG = {
   SUPABASE_URL: 'https://hrdxnbijbsohtsgkxsww.supabase.co',
   SUPABASE_CHAT_FUNCTION_URL: 'https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/chat',
   SUPABASE_FILE_FUNCTION_URL: 'https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/file-processor',
+  SUPABASE_GITHUB_FUNCTION_URL: 'https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/github',
 
   // Free-tier Gemini model defaults
   GEMINI_MODEL_FAST: 'gemini-3.5-flash-lite',
@@ -30,6 +31,7 @@ export const {
   SUPABASE_URL,
   SUPABASE_CHAT_FUNCTION_URL,
   SUPABASE_FILE_FUNCTION_URL,
+  SUPABASE_GITHUB_FUNCTION_URL,
   GEMINI_MODEL_FAST,
   GEMINI_MODEL_GENERAL,
   GEMINI_MODEL_DEEP,

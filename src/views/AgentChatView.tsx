@@ -19,7 +19,6 @@ import {
   FileText,
   Flag,
   FolderGit2,
-  FolderOpen,
   Globe,
   Image as ImageIcon,
   Link2,
@@ -43,7 +42,7 @@ import { downloadTextFile, isValidSafeUrl } from '../lib/utils';
 import { segmentAssistantMessage, type ClassifiedSegment } from '../lib/responseClassifier';
 import { FormatPreviewCard } from '../components/FormatPreviewCard';
 import { FileAttachmentCard, type AttachmentStatus } from '../components/FileAttachmentCard';
-import { ArchiveManagerDrawer } from '../components/ArchiveManagerDrawer';
+import { DynamicActionBar } from '../components/DynamicActionBar';
 import { CHAT_TASK_MODES, TaskModeSelector, type ChatTaskMode } from '../components/TaskModeSelector';
 import { BrandIcon } from '../components/BrandIcon';
 import type { ActiveZipMeta, AgentActivityEvent, ChatMessage } from '../types';
@@ -85,11 +84,33 @@ const MARQUEE_ROW_3: StarterChip[] = [
 
 const MARQUEE_ROWS = [MARQUEE_ROW_1, MARQUEE_ROW_2];
 
-/* ── Typing phase detection mirroring super-copilot TypingIndicator.tsx ── */
-type ThinkingPhase = 'thinking' | 'crawling' | 'analyzing' | 'researching' | 'inspecting' | 'writing';
+/* ── Live status phase labels (always rooted at Thinking...) ── */
+type ThinkingPhase =
+  | 'thinking'
+  | 'working'
+  | 'crafting'
+  | 'coding'
+  | 'validating'
+  | 'checking_quality'
+  | 'checking_errors'
+  | 'checking_preview'
+  | 'delivering'
+  | 'crawling'
+  | 'analyzing'
+  | 'researching'
+  | 'inspecting'
+  | 'writing';
 
 const PHASE_LABELS: Record<ThinkingPhase, string> = {
   thinking: 'Thinking',
+  working: 'Working',
+  crafting: 'Crafting',
+  coding: 'Coding',
+  validating: 'Validating',
+  checking_quality: 'Checking Code Quality',
+  checking_errors: 'Check For Errors',
+  checking_preview: 'Check Preview',
+  delivering: 'Deliver Results',
   crawling: 'Crawling webpage',
   analyzing: 'Analyzing',
   researching: 'Researching',
@@ -97,14 +118,8 @@ const PHASE_LABELS: Record<ThinkingPhase, string> = {
   writing: 'Writing',
 };
 
-function detectThinkingPhase(content: string, mode: ChatTaskMode): ThinkingPhase {
-  const lower = content.toLowerCase();
-  if (/https?:\/\//.test(lower) || /\b(crawl|audit|fetch|diagnose|dns|tls)\b/.test(lower)) return 'crawling';
-  if (mode === 'repo' || /\b(github|repo|repository|sandbox|shell)\b/.test(lower)) return 'inspecting';
-  if (mode === 'search' || mode === 'maps' || /\b(serp|keyword|competitor|research|maps|local seo)\b/.test(lower)) return 'researching';
-  if (/\b(write|draft|brief|schema|robots\.txt|generate)\b/.test(lower)) return 'writing';
-  if (mode === 'deep' || /\b(analy|review|compare|evaluate)\b/.test(lower)) return 'analyzing';
-  return 'thinking';
+function isThinkingPhase(value: string): value is ThinkingPhase {
+  return Object.prototype.hasOwnProperty.call(PHASE_LABELS, value);
 }
 
 const markdownComponents: Components = {
@@ -314,6 +329,7 @@ const MessageItem: React.FC<{
   onQuickPrompt: (prompt: string) => void;
   onRevealComplete: (id: string) => void;
   onRevealTick: () => void;
+  projectId: string;
 }> = ({
   message,
   previousUserPrompt,
@@ -324,6 +340,7 @@ const MessageItem: React.FC<{
   onQuickPrompt,
   onRevealComplete,
   onRevealTick,
+  projectId,
 }) => {
   const isUser = message.role === 'user';
   const [copied, setCopied] = useState(false);
@@ -565,6 +582,14 @@ const MessageItem: React.FC<{
               </div>
             )}
 
+          {message.dynamicActions && message.dynamicActions.length > 0 && allDone && (
+            <DynamicActionBar
+              actions={message.dynamicActions}
+              projectId={projectId}
+              onNotice={onNotice}
+            />
+          )}
+
           {message.sources && message.sources.length > 0 && allDone && (
             <div className="flex flex-wrap gap-1.5 pt-0.5">
               {message.sources.slice(0, 8).map((src, idx) =>
@@ -636,18 +661,23 @@ const MessageItem: React.FC<{
   );
 };
 
-/* ── Typing indicator mirroring super-copilot TypingIndicator.tsx ── */
+/* ── Animated status indicator cycling ".", "..", "..." smoothly ── */
 const TypingIndicator: React.FC<{ phase: ThinkingPhase }> = ({ phase }) => {
-  const [dots, setDots] = useState(0);
+  const [dots, setDots] = useState(1);
   useEffect(() => {
-    const id = window.setInterval(() => setDots((d) => (d + 1) % 4), 400);
+    setDots(1);
+    const id = window.setInterval(() => setDots((d) => (d % 3) + 1), 380);
     return () => clearInterval(id);
-  }, []);
+  }, [phase]);
   return (
-    <div className="flex items-center gap-2 px-5 py-3 w-full max-w-2xl mx-auto animate-fade-in">
-      <span className="text-sm text-muted-foreground font-medium">
+    <div
+      className="flex items-center gap-2 px-5 py-3 w-full max-w-2xl mx-auto animate-fade-in"
+      role="status"
+      aria-live="polite"
+    >
+      <span className="text-sm text-muted-foreground font-medium tracking-[-0.01em]">
         {PHASE_LABELS[phase]}
-        {'.'.repeat(dots)}
+        <span className="inline-block w-[1.2em] text-left">{'.'.repeat(dots)}</span>
       </span>
     </div>
   );
@@ -729,6 +759,7 @@ function isLikelyTextFile(file: File): boolean {
 
 export const AgentChatView: React.FC = () => {
   const {
+    activeProject,
     activeConversation,
     isAgentRunning,
     stopAgent,
@@ -743,7 +774,6 @@ export const AgentChatView: React.FC = () => {
   const [uploadedFile, setUploadedFile] = useState<UploadedFileCard | null>(null);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [pendingArchive, setPendingArchive] = useState<ActiveZipMeta | null>(null);
-  const [archiveManagerOpen, setArchiveManagerOpen] = useState(false);
   const [thinkingPhase, setThinkingPhase] = useState<ThinkingPhase>('thinking');
   const [isListening, setIsListening] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -923,7 +953,8 @@ export const AgentChatView: React.FC = () => {
     const modeId = overrideMode ?? taskMode;
     const modeCfg = CHAT_TASK_MODES.find((m) => m.id === modeId) || CHAT_TASK_MODES[0];
 
-    setThinkingPhase(archiveToUse || readyFile ? 'inspecting' : detectThinkingPhase(text, modeId));
+    // Always start at root status "Thinking..." before server streams live task phases
+    setThinkingPhase('thinking');
     setInput('');
     transcriptRef.current = '';
 
@@ -954,6 +985,9 @@ export const AgentChatView: React.FC = () => {
       attachmentSubtitle,
       archiveId: archiveToUse?.archiveId,
       archiveMeta: stagedZip || activeConvArchive || undefined,
+      onPhaseChange: (phase) => {
+        if (isThinkingPhase(phase)) setThinkingPhase(phase);
+      },
     });
   };
 
@@ -1209,6 +1243,7 @@ export const AgentChatView: React.FC = () => {
                   onQuickPrompt={(p) => handleSubmit(p)}
                   onRevealComplete={handleRevealComplete}
                   onRevealTick={handleRevealTick}
+                  projectId={activeProject?.id || 'default'}
                 />
               );
             })}
@@ -1240,14 +1275,6 @@ export const AgentChatView: React.FC = () => {
                 </span>
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setArchiveManagerOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-accent transition-colors cursor-pointer"
-                >
-                  <FolderOpen className="w-3 h-3" />
-                  <span>Manage</span>
-                </button>
                 {activeConvArchive.canUndo && (
                   <button
                     type="button"
@@ -1404,16 +1431,6 @@ export const AgentChatView: React.FC = () => {
           </div>
         </div>
       </div>
-      {activeConvArchive && activeConversation?.id && (
-        <ArchiveManagerDrawer
-          open={archiveManagerOpen}
-          archive={activeConvArchive}
-          onClose={() => setArchiveManagerOpen(false)}
-          onArchiveUpdated={(meta) => setConversationArchive(activeConversation.id, meta)}
-          onAskAboutFile={(p) => handleSubmit(p)}
-          onNotice={setNotice}
-        />
-      )}
     </div>
   );
 };
