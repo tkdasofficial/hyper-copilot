@@ -13,6 +13,16 @@ import { WorkspaceProvider, useWorkspace } from './lib/workspaceContext';
 import { extractArtifacts } from './lib/artifacts';
 import { AgentChatView } from './views/AgentChatView';
 import { ArtifactsView } from './views/ArtifactsView';
+import { AuthView } from './views/AuthView';
+import { GitHubCallbackView } from './views/GitHubCallbackView';
+
+function isAuthPathname(pathname: string): boolean {
+  return pathname === '/auth' || pathname === '/auth/';
+}
+
+function isGitHubCallbackPathname(pathname: string): boolean {
+  return pathname === '/auth/github/callback' || pathname === '/auth/github/callback/';
+}
 
 /**
  * Lightweight global tap/click ripple indicator rendered cleanly at the viewport layer
@@ -60,7 +70,30 @@ const WorkspaceShell: React.FC = () => {
     repoMetadata,
   } = useWorkspace();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [view, setView] = useState<'chat' | 'artifacts'>('chat');
+  const [view, setView] = useState<'chat' | 'artifacts' | 'auth' | 'github-callback'>(() => {
+    if (typeof window === 'undefined') return 'chat';
+    if (isGitHubCallbackPathname(window.location.pathname)) return 'github-callback';
+    if (isAuthPathname(window.location.pathname)) return 'auth';
+    return 'chat';
+  });
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (isGitHubCallbackPathname(window.location.pathname)) setView('github-callback');
+      else if (isAuthPathname(window.location.pathname)) setView('auth');
+      else setView('chat');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateTo = (next: 'chat' | 'artifacts' | 'auth') => {
+    const targetPath = next === 'auth' ? '/auth' : '/';
+    if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    setView(next);
+  };
 
   const isChat = view === 'chat';
   const hasMessages = Boolean(activeConversation && activeConversation.messages.length > 0);
@@ -77,6 +110,29 @@ const WorkspaceShell: React.FC = () => {
     [conversations, crawlResult, domainDiagnostics, repoMetadata],
   );
 
+  if (view === 'github-callback') {
+    return (
+      <>
+        <GlobalTapRipple />
+        <GitHubCallbackView onDone={() => navigateTo('chat')} />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  if (view === 'auth') {
+    return (
+      <>
+        <GlobalTapRipple />
+        <AuthView
+          onAuthenticated={() => navigateTo('chat')}
+          onBack={() => navigateTo('chat')}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
   return (
     <div className="flex h-[100dvh] bg-background text-foreground overflow-hidden">
       <GlobalTapRipple />
@@ -84,8 +140,8 @@ const WorkspaceShell: React.FC = () => {
       <Sidebar
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
-        view={view}
-        onViewChange={setView}
+        view={view === 'artifacts' ? 'artifacts' : 'chat'}
+        onViewChange={(next) => navigateTo(next)}
       />
 
       <div className="flex flex-1 flex-col min-w-0 relative">
@@ -121,7 +177,10 @@ const WorkspaceShell: React.FC = () => {
 
               <div className="flex items-center gap-2 shrink-0">
                 <PWAInstallButton compact />
-                <ProfileMenu onOpenArtifacts={() => setView('artifacts')} />
+                <ProfileMenu
+                  onOpenArtifacts={() => navigateTo('artifacts')}
+                  onOpenAuth={() => navigateTo('auth')}
+                />
               </div>
             </div>
           ) : (

@@ -2,7 +2,7 @@ import { crawlWebsite, diagnoseDomain } from './crawler.ts';
 import { inspectPublicGitHubRepo } from './github.ts';
 import type { AgentActivityEvent, AgentRunResult } from './agentOrchestrator.ts';
 import type { GroundedSource, ModelTier } from './modelRegistry.ts';
-import { PUBLIC_CONFIG } from '../supabase/config/index.ts';
+import { PUBLIC_CONFIG } from '../servers/supabase/config/index.ts';
 import {
   buildArchiveContextForAI,
   getStoredArchive,

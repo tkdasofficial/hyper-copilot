@@ -1,0 +1,22 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/config-schema.json",
+  "name": "hyper-copilot-github-gateway",
+  "account_id": "2229b10f66bdf3be281ea9338c76b1c2",
+  "main": "workers/github-gateway/src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Non-secret runtime variables only
+  "vars": {
+    "APP_CALLBACK_URL": "https://hypercopilot.web.app/auth/github/callback"
+  },
+  // Store ALL private credentials strictly via `wrangler secret put <NAME>`:
+  // - GITHUB_APP_ID
+  // - GITHUB_CLIENT_ID
+  // - GITHUB_CLIENT_SECRET
+  // - GITHUB_PRIVATE_KEY (PKCS#8 PEM: BEGIN PRIVATE KEY)
+  // - GITHUB_GATEWAY_SHARED_SECRET (matches Supabase Edge Function secret)
+  // - GITHUB_WEBHOOK_SECRET (optional, required for /webhooks/github)
+  // - SUPABASE_GATEWAY_SYNC_URL (optional, Coordinator URL for webhook sync)
+  "observability": {
+    "enabled": true
+  }
+}

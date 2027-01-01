@@ -208,7 +208,7 @@ test('Management agents audit current repo honestly without leaking secrets', as
   assert.equal(sb.tablesMissingRls.length, 0);
 
   const env = await auditEnvironmentAndSecrets({ source: 'current-repo', ownerId: 't' });
-  assert.equal(env.hasEnvExample, true);
+  assert.equal(env.hasEnvExample, false);
   assert.ok(env.variables.length > 0);
   assert.ok(env.securityNotice.includes('No secret values'));
 

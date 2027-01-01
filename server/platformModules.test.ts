@@ -40,7 +40,7 @@ test('deploymentService inspects current repo accurately without executing deplo
   assert.equal(report.hasPackageJson, true);
   assert.equal(report.hasBuildScript, true);
   assert.equal(report.hasTestScript, true);
-  assert.ok(report.envExampleKeys.includes('GITHUB_PAT'));
+  assert.deepEqual(report.envExampleKeys, []);
 
   const supabaseTarget = report.targets.find((t) => t.provider === 'supabase-edge-functions');
   assert.ok(supabaseTarget);

@@ -1,4 +1,5 @@
-import { PUBLIC_CONFIG } from '../supabase/config/index.ts';
+import { CLOUDFLARE_CONFIG } from '../servers/cloudflare/config/index.ts';
+import { PUBLIC_CONFIG } from '../servers/supabase/config/index.ts';
 
 export interface RepoFileEntry {
   path: string;
@@ -340,4 +341,130 @@ export async function fetchGitHubFileSmart(
   }
   throw new Error(edge.error || `Could not read ${filePath}.`);
 }
+
+export interface GitHubGatewayStatus {
+  architecture: {
+    primaryBackend: 'supabase';
+    githubGateway: 'cloudflare-workers';
+  };
+  cloudflareAccountId: string;
+  callbackUrl: string;
+  coordinatorUrl: string;
+  patFallbackUrl: string;
+  gatewayUrlConfigured: boolean;
+  sharedSecretConfigured: boolean;
+  githubAppConfigured: boolean;
+  githubOAuthConfigured: boolean;
+}
+
+/**
+ * Returns non-secret configuration booleans and public URLs for the
+ * Supabase Coordinator + Cloudflare Worker GitHub Gateway architecture.
+ */
+export function getGitHubGatewayStatus(): GitHubGatewayStatus {
+  return {
+    architecture: {
+      primaryBackend: 'supabase',
+      githubGateway: 'cloudflare-workers',
+    },
+    cloudflareAccountId: CLOUDFLARE_CONFIG.ACCOUNT_ID,
+    callbackUrl: CLOUDFLARE_CONFIG.GITHUB_CALLBACK_URL,
+    coordinatorUrl:
+      process.env.SUPABASE_GITHUB_COORDINATOR_URL?.trim() ||
+      PUBLIC_CONFIG.SUPABASE_GITHUB_COORDINATOR_URL,
+    patFallbackUrl: getGitHubFunctionUrl(),
+    gatewayUrlConfigured: Boolean(
+      process.env.GITHUB_GATEWAY_URL?.trim() || CLOUDFLARE_CONFIG.GATEWAY_URL,
+    ),
+    sharedSecretConfigured: Boolean(process.env.GITHUB_GATEWAY_SHARED_SECRET?.trim()),
+    githubAppConfigured: Boolean(
+      process.env.GITHUB_APP_ID?.trim() && process.env.GITHUB_PRIVATE_KEY?.trim(),
+    ),
+    githubOAuthConfigured: Boolean(
+      process.env.GITHUB_CLIENT_ID?.trim() && process.env.GITHUB_CLIENT_SECRET?.trim(),
+    ),
+  };
+}
+
+export type GitHubCoordinatorAction =
+  | 'status'
+  | 'start_oauth'
+  | 'complete_oauth'
+  | 'list_connections'
+  | 'disconnect'
+  | 'list_logs'
+  | 'list_jobs'
+  | 'execute';
+
+/**
+ * Calls the Supabase Edge Function `github-coordinator`, which validates the
+ * user's Supabase Auth JWT, verifies installation ownership in PostgreSQL, and
+ * delegates GitHub API calls over HMAC-signed HTTPS to the Cloudflare Worker.
+ */
+export async function callGitHubCoordinator<T = Record<string, unknown>>(
+  payload: { action: GitHubCoordinatorAction } & Record<string, unknown>,
+  userBearerToken?: string,
+  timeoutMs = 20_000,
+): Promise<GitHubEdgeResult<T>> {
+  const url =
+    process.env.SUPABASE_GITHUB_COORDINATOR_URL?.trim() ||
+    PUBLIC_CONFIG.SUPABASE_GITHUB_COORDINATOR_URL;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (userBearerToken?.trim()) {
+      headers.Authorization = `Bearer ${userBearerToken.trim()}`;
+    }
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: ctrl.signal,
+    });
+    const raw = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+      parsed = {};
+    }
+    if (res.status === 404) {
+      return {
+        ok: false,
+        deployed: false,
+        statusCode: 404,
+        error: 'Supabase Edge Function "github-coordinator" is not deployed yet (HTTP 404).',
+      };
+    }
+    if (!res.ok || parsed.ok === false) {
+      return {
+        ok: false,
+        deployed: true,
+        statusCode: res.status,
+        data: parsed as T,
+        error:
+          typeof parsed.error === 'string' && parsed.error
+            ? parsed.error
+            : `GitHub Coordinator returned HTTP ${res.status}.`,
+      };
+    }
+    return {
+      ok: true,
+      deployed: true,
+      statusCode: res.status,
+      data: parsed as T,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      deployed: false,
+      statusCode: null,
+      error: err instanceof Error ? err.message : 'Could not reach GitHub Coordinator.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 

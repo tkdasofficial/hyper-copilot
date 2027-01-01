@@ -186,11 +186,20 @@
     "enabled": true,
     // The base URL of your website. Used as an allow-list for redirects and for constructing URLs used
     // in emails.
-    "site_url": "http://127.0.0.1:3000",
+    "site_url": "https://hypercopilot.web.app",
     // The public URL that Auth serves on. Defaults to the API external URL with `/auth/v1` appended.
     // "external_url": "",
     // A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
-    "additional_redirect_urls": ["https://127.0.0.1:3000"],
+    "additional_redirect_urls": [
+      "https://hypercopilot.web.app/auth/github/callback",
+      "https://hypercopilot.web.app/auth/google/callback",
+      "https://ais-dev-umelsdmmti2aoagov6t3id-944801376647.asia-southeast1.run.app/auth/github/callback",
+      "https://ais-dev-umelsdmmti2aoagov6t3id-944801376647.asia-southeast1.run.app/auth/google/callback",
+      "https://ais-pre-umelsdmmti2aoagov6t3id-944801376647.asia-southeast1.run.app/auth/github/callback",
+      "https://ais-pre-umelsdmmti2aoagov6t3id-944801376647.asia-southeast1.run.app/auth/google/callback",
+      "http://127.0.0.1:3000/auth/github/callback",
+      "http://127.0.0.1:3000/auth/google/callback"
+    ],
     // How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
     "jwt_expiry": 3600,
     // JWT issuer URL. If not set, defaults to auth.external_url.
@@ -267,7 +276,7 @@
       // Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
       "max_frequency": "1s",
       // Number of characters used in the email OTP.
-      "otp_length": 6,
+      "otp_length": 8,
       // Number of seconds before the email OTP expires (defaults to 1 hour).
       "otp_expiry": 3600,
 
@@ -399,6 +408,24 @@
         // If enabled, the nonce check will be skipped. Required for local sign in with Google auth.
         "skip_nonce_check": false,
         // If enabled, it will allow the user to successfully authenticate when the provider does not return an email address.
+        "email_optional": false
+      },
+      "github": {
+        "enabled": false,
+        "client_id": "env(GITHUB_CLIENT_ID)",
+        "secret": "env(GITHUB_CLIENT_SECRET)",
+        "redirect_uri": "https://hypercopilot.web.app/auth/github/callback",
+        "url": "",
+        "skip_nonce_check": false,
+        "email_optional": false
+      },
+      "google": {
+        "enabled": false,
+        "client_id": "env(GOOGLE_CLIENT_ID)",
+        "secret": "env(GOOGLE_CLIENT_SECRET)",
+        "redirect_uri": "https://hypercopilot.web.app/auth/google/callback",
+        "url": "",
+        "skip_nonce_check": false,
         "email_optional": false
       }
     },

@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import { PUBLIC_CONFIG } from '../supabase/config/index.ts';
+import { PUBLIC_CONFIG } from '../servers/supabase/config/index.ts';
 
 export type ModelTier = 'fast' | 'general' | 'deep';
 

@@ -7,7 +7,12 @@ import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
 import { requireAuth, optionalAuth, type AuthedRequest } from './server/auth.ts';
 import { crawlWebsite, diagnoseDomain } from './server/crawler.ts';
-import { fetchPublicGitHubFile, inspectPublicGitHubRepo } from './server/github.ts';
+import {
+  callGitHubCoordinator,
+  fetchPublicGitHubFile,
+  getGitHubGatewayStatus,
+  inspectPublicGitHubRepo,
+} from './server/github.ts';
 import {
   extractGroundedSources,
   getGeminiClient,
@@ -127,7 +132,13 @@ import {
   updateOwnerSecretMeta,
   upsertOwnerSecret,
 } from './server/secretsAndBackendService.ts';
-import { PUBLIC_CONFIG } from './supabase/config/index.ts';
+import {
+  getOAuthSession,
+  parseCookieHeader,
+  registerOAuthRoutes,
+  SESSION_COOKIE_NAME,
+} from './server/oauthCallbacks.ts';
+import { PUBLIC_CONFIG } from './servers/supabase/config/index.ts';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -140,6 +151,9 @@ app.use((req, res, next) => {
   }
   defaultJsonParser(req, res, next);
 });
+
+// GitHub & Google OAuth callback redirect routes
+registerOAuthRoutes(app);
 
 // Simple per-IP in-memory rate limiter for public research routes
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -570,6 +584,56 @@ app.post('/api/github/file', rateLimit(40), async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to fetch file.' });
   }
+});
+
+// Read-only honest status for Supabase Coordinator + Cloudflare GitHub Gateway
+app.get('/api/github/gateway/status', (_req, res) => {
+  res.json(getGitHubGatewayStatus());
+});
+
+// Complete separate GitHub App integration callback WITHOUT touching the Hyper Copilot login session
+app.post('/api/github/integration/complete', rateLimit(20), async (req, res) => {
+  const schema = z.object({
+    code: z.string().min(1).max(512),
+    state: z.string().regex(/^[a-f0-9]{64}$/),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: 'Missing or invalid GitHub authorization code/state.' });
+    return;
+  }
+
+  // Forward the user's existing Supabase Auth JWT only (never replace the session cookie)
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+  let bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  if (!bearerToken) {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const session = getOAuthSession(cookies[SESSION_COOKIE_NAME]);
+    if (session?.provider === 'email' && session.accessToken) {
+      bearerToken = session.accessToken;
+    }
+  }
+  if (!bearerToken) {
+    res.status(401).json({
+      ok: false,
+      error: 'Sign in with Hyper Copilot first to link a GitHub App installation.',
+    });
+    return;
+  }
+
+  const result = await callGitHubCoordinator(
+    { action: 'complete_oauth', code: parsed.data.code, state: parsed.data.state },
+    bearerToken,
+  );
+  if (!result.ok) {
+    res.status(result.statusCode && result.statusCode >= 400 ? result.statusCode : 503).json({
+      ok: false,
+      deployed: result.deployed,
+      error: result.error || 'Could not link GitHub App installation.',
+    });
+    return;
+  }
+  res.json(result.data ?? { ok: true });
 });
 
 // Sandboxed real terminal execution (owner-scoped, allowlisted, stripped env, rate-limited)

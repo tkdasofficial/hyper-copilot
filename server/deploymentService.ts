@@ -265,16 +265,28 @@ export async function inspectDeploymentReadiness(params: {
   }
 
   // Supabase Edge Functions (platform backend)
-  const supabaseFnFiles = paths.filter((p) => p.startsWith('supabase/functions/') && p.endsWith('/index.ts'));
+  const supabaseFnFiles = paths.filter(
+    (p) => (p.startsWith('servers/supabase/functions/') || p.startsWith('supabase/functions/')) && p.endsWith('/index.ts'),
+  );
   targets.push({
     provider: 'supabase-edge-functions',
-    detected: supabaseFnFiles.length > 0 || has('supabase/config.toml'),
+    detected:
+      supabaseFnFiles.length > 0 ||
+      has('servers/supabase/config.jsonc') ||
+      has('supabase/config.toml'),
     configFile: supabaseFnFiles.length > 0 ? `${supabaseFnFiles.length} Edge Function(s)` : undefined,
     readiness: supabaseFnFiles.length > 0 ? 'ready-for-dry-run' : 'needs-config',
     role: 'platform-backend',
     notes:
       supabaseFnFiles.length > 0
-        ? [`Detected Edge Functions: ${supabaseFnFiles.map((f) => f.split('/')[2]).join(', ')}`]
+        ? [
+            `Detected Edge Functions: ${supabaseFnFiles
+              .map((f) => {
+                const parts = f.split('/');
+                return parts[0] === 'servers' ? parts[3] : parts[2];
+              })
+              .join(', ')}`,
+          ]
         : ['No supabase/functions/*/index.ts files found in inspected source.'],
   });
 

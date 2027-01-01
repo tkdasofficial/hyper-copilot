@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Layers,
+  LogIn,
   LogOut,
   Moon,
   Sun,
@@ -11,7 +12,8 @@ import { useWorkspace } from '../lib/workspaceContext';
 
 export const ProfileMenu: React.FC<{
   onOpenArtifacts?: () => void;
-}> = ({ onOpenArtifacts }) => {
+  onOpenAuth?: () => void;
+}> = ({ onOpenArtifacts, onOpenAuth }) => {
   const { user, signOutUser, theme, toggleTheme } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
@@ -190,7 +192,7 @@ export const ProfileMenu: React.FC<{
                 </button>
               </div>
 
-              {user && (
+              {user ? (
                 <>
                   <div className="my-1.5 mx-2 border-t border-border/80" />
                   <button
@@ -208,7 +210,25 @@ export const ProfileMenu: React.FC<{
                     <span>Sign out</span>
                   </button>
                 </>
-              )}
+              ) : onOpenAuth ? (
+                <>
+                  <div className="my-1.5 mx-2 border-t border-border/80" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenAuth();
+                    }}
+                    className="w-full h-11 flex items-center gap-2.5 px-2.5 rounded-full text-[13.5px] font-medium text-foreground hover:bg-accent transition-colors cursor-pointer text-left"
+                  >
+                    <span className="w-7 h-7 rounded-full bg-muted flex items-center justify-center shrink-0">
+                      <LogIn className="w-3.5 h-3.5 text-muted-foreground" />
+                    </span>
+                    <span>Sign in</span>
+                  </button>
+                </>
+              ) : null}
             </div>
           </>,
           document.body,

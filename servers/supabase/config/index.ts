@@ -16,6 +16,15 @@ export const PUBLIC_CONFIG = {
   SUPABASE_CHAT_FUNCTION_URL: 'https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/chat',
   SUPABASE_FILE_FUNCTION_URL: 'https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/file-processor',
   SUPABASE_GITHUB_FUNCTION_URL: 'https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/github',
+  SUPABASE_GITHUB_COORDINATOR_URL: 'https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/github-coordinator',
+  SUPABASE_AUTH_BRIDGE_URL: 'https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/auth-bridge',
+
+  // Public auth redirect domain and OAuth callback paths (non-secret)
+  AUTH_REDIRECT_DOMAIN: 'https://hypercopilot.web.app',
+  AUTH_CALLBACK_PATHS: {
+    github: '/auth/github/callback',
+    google: '/auth/google/callback',
+  },
 
   // Free-tier Gemini model defaults
   GEMINI_MODEL_FAST: 'gemini-3.5-flash-lite',
@@ -32,6 +41,10 @@ export const {
   SUPABASE_CHAT_FUNCTION_URL,
   SUPABASE_FILE_FUNCTION_URL,
   SUPABASE_GITHUB_FUNCTION_URL,
+  SUPABASE_GITHUB_COORDINATOR_URL,
+  SUPABASE_AUTH_BRIDGE_URL,
+  AUTH_REDIRECT_DOMAIN,
+  AUTH_CALLBACK_PATHS,
   GEMINI_MODEL_FAST,
   GEMINI_MODEL_GENERAL,
   GEMINI_MODEL_DEEP,

@@ -35,6 +35,7 @@ interface WorkspaceContextValue {
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
+  refreshAuthSession: () => Promise<boolean>;
 
   theme: 'dark' | 'light';
   toggleTheme: () => void;
@@ -156,8 +157,8 @@ function writeLocalJson(key: string, value: unknown): void {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [authReady] = useState(true);
-  const [user] = useState<WorkspaceUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<WorkspaceUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -257,20 +258,53 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  // Boot check: server health
+  const refreshAuthSession = useCallback(async (): Promise<boolean> => {
+    try {
+      const resp = await fetch('/api/auth/status', { credentials: 'include' });
+      if (!resp.ok) {
+        setUser(null);
+        return false;
+      }
+      const data = (await resp.json()) as {
+        connected?: boolean;
+        user?: WorkspaceUser | null;
+      };
+      if (data.connected && data.user) {
+        setUser(data.user);
+        setAuthError(null);
+        return true;
+      }
+      setUser(null);
+      return false;
+    } catch {
+      return false;
+    } finally {
+      setAuthReady(true);
+    }
+  }, []);
+
+  // Boot check: server health & auth session
   useEffect(() => {
     fetch('/api/health')
       .then((r) => r.json())
       .then((data) => setServerHealth(data))
       .catch(() => setServerHealth(null));
-  }, []);
+    void refreshAuthSession();
+  }, [refreshAuthSession]);
 
   const signInWithGoogle = useCallback(async () => {
-    setAuthError('Cloud sign-in is not configured in this local workspace.');
+    window.history.pushState({}, '', '/auth');
+    window.dispatchEvent(new PopStateEvent('popstate'));
   }, []);
 
   const signOutUser = useCallback(async () => {
     setAuthError(null);
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+    } catch {
+      // clear local state regardless
+    }
+    setUser(null);
   }, []);
 
   const createProject = useCallback(
@@ -841,6 +875,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         authError,
         signInWithGoogle,
         signOutUser,
+        refreshAuthSession,
         theme,
         toggleTheme,
         activeModule,

@@ -5,8 +5,7 @@ coverage/
 .DS_Store
 *.log
 .env*
-!.env.example
-supabase/.temp/
-supabase/.branches/
-supabase/functions/.env
+servers/supabase/.temp/
+servers/supabase/.branches/
+servers/supabase/functions/.env
 .local/

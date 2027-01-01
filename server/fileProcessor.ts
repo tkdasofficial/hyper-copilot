@@ -1,4 +1,4 @@
-import { PUBLIC_CONFIG } from '../supabase/config/index.ts';
+import { PUBLIC_CONFIG } from '../servers/supabase/config/index.ts';
 import {
   extractAndStoreZip,
   isSensitiveArchivePath,

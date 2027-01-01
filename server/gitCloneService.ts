@@ -409,11 +409,22 @@ export async function analyzeCodebaseArchitecture(
     discoveredRoutes: Array.from(discoveredRoutes).slice(0, 60),
     hasPackageJson,
     hasTypeScript: has('tsconfig.json') || files.some((f) => f.endsWith('.ts') || f.endsWith('.tsx')),
-    hasBackend: has('server.ts') || has('server.js') || files.some((f) => f.startsWith('supabase/functions/') || f.startsWith('api/')),
+    hasBackend:
+      has('server.ts') ||
+      has('server.js') ||
+      files.some(
+        (f) =>
+          f.startsWith('servers/supabase/functions/') ||
+          f.startsWith('supabase/functions/') ||
+          f.startsWith('api/'),
+      ),
     hasDatabase,
     hasAuth: allDeps.has('next-auth') || allDeps.has('@supabase/auth-helpers-nextjs') || allDeps.has('@clerk/nextjs') || files.some((f) => /auth/i.test(f)),
     hasFirebaseConfig: has('firebase.json') || has('.firebaserc'),
-    hasSupabaseConfig: has('supabase/config.toml') || files.some((f) => f.startsWith('supabase/')),
+    hasSupabaseConfig:
+      has('servers/supabase/config.jsonc') ||
+      has('supabase/config.toml') ||
+      files.some((f) => f.startsWith('servers/supabase/') || f.startsWith('supabase/')),
     hasRobotsTxt,
     hasSitemapXml,
     deploymentConfigs,

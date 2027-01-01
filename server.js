@@ -4,7 +4,7 @@ import express from "express";
 import fs8 from "node:fs";
 import path8 from "node:path";
 import JSZip5 from "jszip";
-import { z as z5 } from "zod";
+import { z as z6 } from "zod";
 import { createServer as createViteServer } from "vite";
 
 // server/auth.ts
@@ -1328,7 +1328,34 @@ async function crawlWebsite(params) {
   };
 }
 
-// supabase/config/index.ts
+// servers/cloudflare/config/index.ts
+var CLOUDFLARE_CONFIG = {
+  PROVIDER: "cloudflare",
+  ACCOUNT_ID: "2229b10f66bdf3be281ea9338c76b1c2",
+  API_BASE_URL: "https://api.cloudflare.com/client/v4",
+  ACCOUNT_API_BASE_URL: "https://api.cloudflare.com/client/v4/accounts/2229b10f66bdf3be281ea9338c76b1c2",
+  WORKERS_SUBDOMAIN: "hyper-copilot",
+  GATEWAY_URL: "https://hyper-copilot-github-gateway.hyper-copilot.workers.dev",
+  GITHUB_CALLBACK_URL: "https://hypercopilot.web.app/auth/github/callback",
+  GATEWAY_ROUTES: {
+    health: "/health",
+    oauthExchange: "/internal/oauth/exchange",
+    execute: "/internal/github/execute",
+    webhooks: "/webhooks/github"
+  }
+};
+var {
+  PROVIDER: CLOUDFLARE_PROVIDER,
+  ACCOUNT_ID: CLOUDFLARE_ACCOUNT_ID,
+  API_BASE_URL: CLOUDFLARE_API_BASE_URL,
+  ACCOUNT_API_BASE_URL: CLOUDFLARE_ACCOUNT_API_BASE_URL,
+  WORKERS_SUBDOMAIN: CLOUDFLARE_WORKERS_SUBDOMAIN,
+  GATEWAY_URL: CLOUDFLARE_GATEWAY_URL,
+  GITHUB_CALLBACK_URL: CLOUDFLARE_GITHUB_CALLBACK_URL,
+  GATEWAY_ROUTES: CLOUDFLARE_GATEWAY_ROUTES
+} = CLOUDFLARE_CONFIG;
+
+// servers/supabase/config/index.ts
 var PUBLIC_CONFIG = {
   APP_NAME: "Hyper Copilot",
   APP_SLUG: "hyper-copilot",
@@ -1339,6 +1366,14 @@ var PUBLIC_CONFIG = {
   SUPABASE_CHAT_FUNCTION_URL: "https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/chat",
   SUPABASE_FILE_FUNCTION_URL: "https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/file-processor",
   SUPABASE_GITHUB_FUNCTION_URL: "https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/github",
+  SUPABASE_GITHUB_COORDINATOR_URL: "https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/github-coordinator",
+  SUPABASE_AUTH_BRIDGE_URL: "https://hrdxnbijbsohtsgkxsww.supabase.co/functions/v1/auth-bridge",
+  // Public auth redirect domain and OAuth callback paths (non-secret)
+  AUTH_REDIRECT_DOMAIN: "https://hypercopilot.web.app",
+  AUTH_CALLBACK_PATHS: {
+    github: "/auth/github/callback",
+    google: "/auth/google/callback"
+  },
   // Free-tier Gemini model defaults
   GEMINI_MODEL_FAST: "gemini-3.5-flash-lite",
   GEMINI_MODEL_GENERAL: "gemini-helium",
@@ -1353,6 +1388,10 @@ var {
   SUPABASE_CHAT_FUNCTION_URL,
   SUPABASE_FILE_FUNCTION_URL,
   SUPABASE_GITHUB_FUNCTION_URL,
+  SUPABASE_GITHUB_COORDINATOR_URL,
+  SUPABASE_AUTH_BRIDGE_URL,
+  AUTH_REDIRECT_DOMAIN,
+  AUTH_CALLBACK_PATHS,
   GEMINI_MODEL_FAST,
   GEMINI_MODEL_GENERAL,
   GEMINI_MODEL_DEEP
@@ -1557,6 +1596,84 @@ async function inspectGitHubRepoSmart(input) {
     return inspectPublicGitHubRepo(input);
   }
   throw new Error(edge.error || `Could not inspect ${parsed.owner}/${parsed.repo}.`);
+}
+function getGitHubGatewayStatus() {
+  return {
+    architecture: {
+      primaryBackend: "supabase",
+      githubGateway: "cloudflare-workers"
+    },
+    cloudflareAccountId: CLOUDFLARE_CONFIG.ACCOUNT_ID,
+    callbackUrl: CLOUDFLARE_CONFIG.GITHUB_CALLBACK_URL,
+    coordinatorUrl: process.env.SUPABASE_GITHUB_COORDINATOR_URL?.trim() || PUBLIC_CONFIG.SUPABASE_GITHUB_COORDINATOR_URL,
+    patFallbackUrl: getGitHubFunctionUrl(),
+    gatewayUrlConfigured: Boolean(
+      process.env.GITHUB_GATEWAY_URL?.trim() || CLOUDFLARE_CONFIG.GATEWAY_URL
+    ),
+    sharedSecretConfigured: Boolean(process.env.GITHUB_GATEWAY_SHARED_SECRET?.trim()),
+    githubAppConfigured: Boolean(
+      process.env.GITHUB_APP_ID?.trim() && process.env.GITHUB_PRIVATE_KEY?.trim()
+    ),
+    githubOAuthConfigured: Boolean(
+      process.env.GITHUB_CLIENT_ID?.trim() && process.env.GITHUB_CLIENT_SECRET?.trim()
+    )
+  };
+}
+async function callGitHubCoordinator(payload, userBearerToken, timeoutMs = 2e4) {
+  const url = process.env.SUPABASE_GITHUB_COORDINATOR_URL?.trim() || PUBLIC_CONFIG.SUPABASE_GITHUB_COORDINATOR_URL;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (userBearerToken?.trim()) {
+      headers.Authorization = `Bearer ${userBearerToken.trim()}`;
+    }
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      signal: ctrl.signal
+    });
+    const raw = await res.text();
+    let parsed = {};
+    try {
+      parsed = raw ? JSON.parse(raw) : {};
+    } catch {
+      parsed = {};
+    }
+    if (res.status === 404) {
+      return {
+        ok: false,
+        deployed: false,
+        statusCode: 404,
+        error: 'Supabase Edge Function "github-coordinator" is not deployed yet (HTTP 404).'
+      };
+    }
+    if (!res.ok || parsed.ok === false) {
+      return {
+        ok: false,
+        deployed: true,
+        statusCode: res.status,
+        data: parsed,
+        error: typeof parsed.error === "string" && parsed.error ? parsed.error : `GitHub Coordinator returned HTTP ${res.status}.`
+      };
+    }
+    return {
+      ok: true,
+      deployed: true,
+      statusCode: res.status,
+      data: parsed
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      deployed: false,
+      statusCode: null,
+      error: err instanceof Error ? err.message : "Could not reach GitHub Coordinator."
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // server/modelRegistry.ts
@@ -5946,14 +6063,21 @@ async function inspectDeploymentReadiness(params) {
       notes: ["No firebase.json found. Add firebase.json & .firebaserc only if deploying a user site to Firebase Hosting."]
     });
   }
-  const supabaseFnFiles = paths.filter((p) => p.startsWith("supabase/functions/") && p.endsWith("/index.ts"));
+  const supabaseFnFiles = paths.filter(
+    (p) => (p.startsWith("servers/supabase/functions/") || p.startsWith("supabase/functions/")) && p.endsWith("/index.ts")
+  );
   targets.push({
     provider: "supabase-edge-functions",
-    detected: supabaseFnFiles.length > 0 || has("supabase/config.toml"),
+    detected: supabaseFnFiles.length > 0 || has("servers/supabase/config.jsonc") || has("supabase/config.toml"),
     configFile: supabaseFnFiles.length > 0 ? `${supabaseFnFiles.length} Edge Function(s)` : void 0,
     readiness: supabaseFnFiles.length > 0 ? "ready-for-dry-run" : "needs-config",
     role: "platform-backend",
-    notes: supabaseFnFiles.length > 0 ? [`Detected Edge Functions: ${supabaseFnFiles.map((f) => f.split("/")[2]).join(", ")}`] : ["No supabase/functions/*/index.ts files found in inspected source."]
+    notes: supabaseFnFiles.length > 0 ? [
+      `Detected Edge Functions: ${supabaseFnFiles.map((f) => {
+        const parts = f.split("/");
+        return parts[0] === "servers" ? parts[3] : parts[2];
+      }).join(", ")}`
+    ] : ["No supabase/functions/*/index.ts files found in inspected source."]
   });
   if (has("server.ts") || has("server.js") || Boolean(startScript)) {
     targets.push({
@@ -6615,11 +6739,13 @@ async function analyzeCodebaseArchitecture(rootDir, files, truncated) {
     discoveredRoutes: Array.from(discoveredRoutes).slice(0, 60),
     hasPackageJson,
     hasTypeScript: has("tsconfig.json") || files.some((f) => f.endsWith(".ts") || f.endsWith(".tsx")),
-    hasBackend: has("server.ts") || has("server.js") || files.some((f) => f.startsWith("supabase/functions/") || f.startsWith("api/")),
+    hasBackend: has("server.ts") || has("server.js") || files.some(
+      (f) => f.startsWith("servers/supabase/functions/") || f.startsWith("supabase/functions/") || f.startsWith("api/")
+    ),
     hasDatabase,
     hasAuth: allDeps.has("next-auth") || allDeps.has("@supabase/auth-helpers-nextjs") || allDeps.has("@clerk/nextjs") || files.some((f) => /auth/i.test(f)),
     hasFirebaseConfig: has("firebase.json") || has(".firebaserc"),
-    hasSupabaseConfig: has("supabase/config.toml") || files.some((f) => f.startsWith("supabase/")),
+    hasSupabaseConfig: has("servers/supabase/config.jsonc") || has("supabase/config.toml") || files.some((f) => f.startsWith("servers/supabase/") || f.startsWith("supabase/")),
     hasRobotsTxt,
     hasSitemapXml,
     deploymentConfigs,
@@ -7845,8 +7971,15 @@ async function auditFirebaseHostingConfig(params) {
 async function auditSupabaseProjectSource(params) {
   const src = await resolveFileSource(params);
   const paths = await src.listPaths();
-  const migrationFiles = paths.filter((p) => p.startsWith("supabase/migrations/") && p.endsWith(".sql"));
-  const edgeFunctions = paths.filter((p) => p.startsWith("supabase/functions/") && p.endsWith("/index.ts")).map((p) => p.split("/")[2]);
+  const migrationFiles = paths.filter(
+    (p) => (p.startsWith("servers/supabase/migrations/") || p.startsWith("supabase/migrations/")) && p.endsWith(".sql")
+  );
+  const edgeFunctions = paths.filter(
+    (p) => (p.startsWith("servers/supabase/functions/") || p.startsWith("supabase/functions/")) && p.endsWith("/index.ts")
+  ).map((p) => {
+    const parts = p.split("/");
+    return parts[0] === "servers" ? parts[3] : parts[2];
+  });
   const tablesSet = /* @__PURE__ */ new Set();
   const rlsSet = /* @__PURE__ */ new Set();
   let policiesCount = 0;
@@ -12009,6 +12142,760 @@ async function processUploadedFile(input) {
   };
 }
 
+// server/oauthCallbacks.ts
+import crypto11 from "node:crypto";
+import { z as z5 } from "zod";
+var OAUTH_PROVIDERS = {
+  github: {
+    id: "github",
+    label: "GitHub",
+    callbackPath: PUBLIC_CONFIG.AUTH_CALLBACK_PATHS.github,
+    authorizeUrl: "https://github.com/login/oauth/authorize",
+    tokenUrl: "https://github.com/login/oauth/access_token",
+    clientIdEnv: "GITHUB_CLIENT_ID",
+    clientSecretEnv: "GITHUB_CLIENT_SECRET",
+    scope: "read:user user:email",
+    usesPkce: true
+  },
+  google: {
+    id: "google",
+    label: "Google",
+    callbackPath: PUBLIC_CONFIG.AUTH_CALLBACK_PATHS.google,
+    authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenUrl: "https://oauth2.googleapis.com/token",
+    clientIdEnv: "GOOGLE_CLIENT_ID",
+    clientSecretEnv: "GOOGLE_CLIENT_SECRET",
+    scope: "openid email profile",
+    usesPkce: true
+  }
+};
+var STATE_COOKIE_NAME = "oauth_state_nonce";
+var SESSION_COOKIE_NAME = "oauth_session";
+var OTP_LENGTH = 8;
+var STATE_TTL_MS = 10 * 60 * 1e3;
+var MAX_PENDING_STATES = 1e3;
+var SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
+var MAX_SESSIONS = 5e3;
+var OTP_SEND_COOLDOWN_MS = 30 * 1e3;
+var MAX_OTP_COOLDOWN_ENTRIES = 2e3;
+var globalStore = globalThis;
+var pendingStates = globalStore.__hyperCopilotOAuthPendingStates ??= /* @__PURE__ */ new Map();
+var pendingPkceByNonce = globalStore.__hyperCopilotSupabasePkce ??= /* @__PURE__ */ new Map();
+var sessions = globalStore.__hyperCopilotOAuthSessions ??= /* @__PURE__ */ new Map();
+var otpCooldowns = globalStore.__hyperCopilotOtpCooldowns ??= /* @__PURE__ */ new Map();
+var emailSchema = z5.string().trim().email().max(254);
+var otpVerifySchema = z5.object({
+  email: emailSchema,
+  token: z5.string().trim().regex(/^\d{8}$/, "Enter the 8-digit code.")
+});
+function normalizeBaseUrl(raw) {
+  return raw.trim().replace(/\/+$/, "");
+}
+function isSafeOriginUrl(raw) {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "https:") return true;
+    if (parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+function getAppUrl() {
+  const configured = process.env["APP_URL"];
+  if (configured && isSafeOriginUrl(configured)) {
+    return normalizeBaseUrl(configured);
+  }
+  return `http://localhost:${Number(process.env["PORT"] || PUBLIC_CONFIG.DEFAULT_PORT)}`;
+}
+function getPublicRedirectDomain() {
+  const configured = process.env["AUTH_REDIRECT_DOMAIN"];
+  if (configured && isSafeOriginUrl(configured)) {
+    return normalizeBaseUrl(configured);
+  }
+  return normalizeBaseUrl(PUBLIC_CONFIG.AUTH_REDIRECT_DOMAIN);
+}
+function getAllowedOrigins() {
+  const origins = /* @__PURE__ */ new Set();
+  try {
+    origins.add(new URL(getAppUrl()).origin);
+  } catch {
+  }
+  try {
+    origins.add(new URL(getPublicRedirectDomain()).origin);
+  } catch {
+  }
+  return Array.from(origins);
+}
+function isAllowedRequestOrigin(originHeader) {
+  if (!originHeader) return false;
+  return getAllowedOrigins().includes(originHeader);
+}
+function getRedirectUri(provider, mode = "runtime") {
+  const base = mode === "public" ? getPublicRedirectDomain() : getAppUrl();
+  return `${base}${OAUTH_PROVIDERS[provider].callbackPath}`;
+}
+function parseCookieHeader(cookieHeader) {
+  const cookies = {};
+  if (!cookieHeader) return cookies;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const rawValue = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(rawValue);
+    } catch {
+      cookies[key] = rawValue;
+    }
+  }
+  return cookies;
+}
+function sha256Hex(value) {
+  return crypto11.createHash("sha256").update(value, "utf8").digest("hex");
+}
+function toBase64Url(buf) {
+  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function createPkcePair() {
+  const codeVerifier = toBase64Url(crypto11.randomBytes(32));
+  const codeChallenge = toBase64Url(crypto11.createHash("sha256").update(codeVerifier).digest());
+  return { codeVerifier, codeChallenge };
+}
+function createOAuthState(provider) {
+  const now = Date.now();
+  for (const [key, entry] of pendingStates.entries()) {
+    if (entry.expiresAt <= now) pendingStates.delete(key);
+  }
+  while (pendingStates.size >= MAX_PENDING_STATES) {
+    const oldestKey = pendingStates.keys().next().value;
+    if (!oldestKey) break;
+    pendingStates.delete(oldestKey);
+  }
+  const state = crypto11.randomBytes(32).toString("hex");
+  const nonce = crypto11.randomBytes(32).toString("hex");
+  const pkce = OAUTH_PROVIDERS[provider].usesPkce ? createPkcePair() : void 0;
+  pendingStates.set(state, {
+    provider,
+    nonceHash: sha256Hex(nonce),
+    codeVerifier: pkce?.codeVerifier,
+    expiresAt: now + STATE_TTL_MS
+  });
+  return {
+    state,
+    nonce,
+    codeVerifier: pkce?.codeVerifier,
+    codeChallenge: pkce?.codeChallenge
+  };
+}
+function consumeOAuthState(provider, incomingState, cookieNonce) {
+  if (!incomingState || !cookieNonce) return { ok: false };
+  const entry = pendingStates.get(incomingState);
+  if (!entry) return { ok: false };
+  pendingStates.delete(incomingState);
+  if (entry.provider !== provider) return { ok: false };
+  if (entry.expiresAt <= Date.now()) return { ok: false };
+  const expectedBuf = Buffer.from(entry.nonceHash, "utf8");
+  const actualBuf = Buffer.from(sha256Hex(cookieNonce), "utf8");
+  const matched = expectedBuf.length === actualBuf.length && crypto11.timingSafeEqual(expectedBuf, actualBuf);
+  if (!matched) return { ok: false };
+  return { ok: true, codeVerifier: entry.codeVerifier };
+}
+function saveOAuthSession(sessionId, provider, accessToken, user) {
+  const now = Date.now();
+  for (const [key, entry] of sessions.entries()) {
+    if (entry.expiresAt <= now) sessions.delete(key);
+  }
+  while (sessions.size >= MAX_SESSIONS) {
+    const oldestKey = sessions.keys().next().value;
+    if (!oldestKey) break;
+    sessions.delete(oldestKey);
+  }
+  sessions.set(sessionId, {
+    provider,
+    accessToken,
+    user,
+    expiresAt: now + SESSION_TTL_MS
+  });
+}
+function getOAuthSession(sessionId) {
+  if (!sessionId) return null;
+  const entry = sessions.get(sessionId);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    sessions.delete(sessionId);
+    return null;
+  }
+  return { provider: entry.provider, accessToken: entry.accessToken, user: entry.user };
+}
+function deleteOAuthSession(sessionId) {
+  if (sessionId) sessions.delete(sessionId);
+}
+function checkOtpSendCooldown(key, now = Date.now()) {
+  for (const [k, expiresAt] of otpCooldowns.entries()) {
+    if (expiresAt <= now) otpCooldowns.delete(k);
+  }
+  while (otpCooldowns.size >= MAX_OTP_COOLDOWN_ENTRIES) {
+    const oldestKey = otpCooldowns.keys().next().value;
+    if (!oldestKey) break;
+    otpCooldowns.delete(oldestKey);
+  }
+  const existing = otpCooldowns.get(key);
+  if (existing && existing > now) {
+    return { allowed: false, retryAfterSec: Math.ceil((existing - now) / 1e3) };
+  }
+  otpCooldowns.set(key, now + OTP_SEND_COOLDOWN_MS);
+  return { allowed: true, retryAfterSec: 0 };
+}
+function buildAuthorizationUrl(provider, params) {
+  const cfg = OAUTH_PROVIDERS[provider];
+  const clientId = process.env[cfg.clientIdEnv]?.trim();
+  if (!clientId) {
+    return { error: `${cfg.label} sign-in is not configured.` };
+  }
+  const redirectUri = getRedirectUri(provider, "runtime");
+  const search = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: cfg.scope,
+    state: params.state
+  });
+  if (cfg.usesPkce && params.codeChallenge) {
+    search.set("code_challenge", params.codeChallenge);
+    search.set("code_challenge_method", "S256");
+  }
+  return { url: `${cfg.authorizeUrl}?${search.toString()}`, redirectUri };
+}
+function buildSupabaseAuthorizeUrl(provider, params) {
+  const projectRef = process.env["SUPABASE_PROJECT_REF"]?.trim();
+  const baseUrl = normalizeBaseUrl(
+    projectRef ? `https://${projectRef}.supabase.co` : PUBLIC_CONFIG.SUPABASE_URL
+  );
+  const redirectTo = params.redirectTo || getRedirectUri(provider, "runtime");
+  const search = new URLSearchParams({
+    provider,
+    redirect_to: redirectTo,
+    code_challenge: params.codeChallenge,
+    code_challenge_method: "s256"
+  });
+  return { url: `${baseUrl}/auth/v1/authorize?${search.toString()}`, redirectTo };
+}
+function saveSupabasePkceNonce(provider, nonce, codeVerifier) {
+  const now = Date.now();
+  for (const [k, v] of pendingPkceByNonce.entries()) {
+    if (v.expiresAt <= now) pendingPkceByNonce.delete(k);
+  }
+  while (pendingPkceByNonce.size >= MAX_PENDING_STATES) {
+    const oldest = pendingPkceByNonce.keys().next().value;
+    if (!oldest) break;
+    pendingPkceByNonce.delete(oldest);
+  }
+  const nonceHash = sha256Hex(nonce);
+  pendingPkceByNonce.set(nonceHash, {
+    provider,
+    nonceHash,
+    codeVerifier,
+    mode: "supabase_pkce",
+    expiresAt: now + STATE_TTL_MS
+  });
+}
+function consumeSupabasePkceNonce(provider, cookieNonce) {
+  if (!cookieNonce) return { ok: false };
+  const nonceHash = sha256Hex(cookieNonce);
+  const entry = pendingPkceByNonce.get(nonceHash);
+  if (!entry) return { ok: false };
+  pendingPkceByNonce.delete(nonceHash);
+  if (entry.provider !== provider || entry.expiresAt <= Date.now() || !entry.codeVerifier) {
+    return { ok: false };
+  }
+  return { ok: true, codeVerifier: entry.codeVerifier };
+}
+function renderOAuthCallbackHtml(provider, success, errorMessage) {
+  const safeError = (errorMessage || "Authentication failed").slice(0, 160);
+  const payload = success ? { type: "OAUTH_AUTH_SUCCESS", provider } : { type: "OAUTH_AUTH_ERROR", provider, error: safeError };
+  const safeJson = JSON.stringify(payload).replace(/</g, "\\u003c");
+  const statusText = success ? `${OAUTH_PROVIDERS[provider].label} authentication successful. This window will close automatically.` : `${OAUTH_PROVIDERS[provider].label} authentication failed. You can close this window and try again.`;
+  return `<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>OAuth Callback</title></head>
+  <body>
+    <script>
+      (function () {
+        var msg = ${safeJson};
+        if (window.opener) {
+          window.opener.postMessage(msg, window.location.origin);
+          window.close();
+        } else {
+          window.location.href = '/';
+        }
+      })();
+    </script>
+    <p>${statusText}</p>
+  </body>
+</html>`;
+}
+var SESSION_COOKIE_BASE = {
+  httpOnly: true,
+  secure: true,
+  sameSite: "none",
+  path: "/"
+};
+function getStateCookieOptions(provider) {
+  return {
+    httpOnly: true,
+    secure: true,
+    sameSite: "none",
+    path: OAUTH_PROVIDERS[provider].callbackPath
+  };
+}
+function getSupabaseAuthConfig() {
+  const anonKey = process.env["SUPABASE_ANON_KEY"]?.trim();
+  if (!anonKey) return null;
+  const projectRef = process.env["SUPABASE_PROJECT_REF"]?.trim();
+  const baseUrl = projectRef ? `https://${projectRef}.supabase.co` : PUBLIC_CONFIG.SUPABASE_URL;
+  return { url: normalizeBaseUrl(baseUrl), anonKey };
+}
+function getAuthBridgeUrl() {
+  return process.env["SUPABASE_AUTH_BRIDGE_URL"]?.trim() || PUBLIC_CONFIG.SUPABASE_AUTH_BRIDGE_URL;
+}
+async function callAuthBridge(payload, timeoutMs = 15e3) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch(getAuthBridgeUrl(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: ctrl.signal
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.status === 404) {
+      return {
+        ok: false,
+        status: 503,
+        error: "Auth bridge Edge Function is not deployed yet."
+      };
+    }
+    if (!resp.ok || data.ok === false) {
+      return {
+        ok: false,
+        status: resp.status >= 400 ? resp.status : 400,
+        error: typeof data.error === "string" && data.error ? data.error : "Authentication failed."
+      };
+    }
+    return { ok: true, data };
+  } catch {
+    return { ok: false, status: 503, error: "Could not reach Supabase auth bridge." };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function fetchOAuthProfile(provider, accessToken) {
+  try {
+    if (provider === "google") {
+      const resp2 = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      if (!resp2.ok) return void 0;
+      const data2 = await resp2.json();
+      if (!data2.sub) return void 0;
+      return {
+        uid: `google:${data2.sub}`,
+        email: data2.email ?? null,
+        displayName: data2.name ?? null,
+        photoURL: data2.picture ?? null,
+        provider: "google"
+      };
+    }
+    const resp = await fetch("https://api.github.com/user", {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "hyper-copilot"
+      }
+    });
+    if (!resp.ok) return void 0;
+    const data = await resp.json();
+    if (!data.id) return void 0;
+    return {
+      uid: `github:${data.id}`,
+      email: data.email ?? null,
+      displayName: data.name || data.login || null,
+      photoURL: data.avatar_url ?? null,
+      provider: "github"
+    };
+  } catch {
+    return void 0;
+  }
+}
+function getAuthCallbacksSummary() {
+  const publicDomain = getPublicRedirectDomain();
+  const runtimeAppUrl = getAppUrl();
+  return {
+    publicDomain,
+    runtimeAppUrl,
+    emailOtpConfigured: Boolean(getSupabaseAuthConfig()),
+    otpLength: OTP_LENGTH,
+    providers: Object.keys(OAUTH_PROVIDERS).map((id) => {
+      const cfg = OAUTH_PROVIDERS[id];
+      return {
+        provider: id,
+        label: cfg.label,
+        callbackPath: cfg.callbackPath,
+        publicCallbackUrl: `${publicDomain}${cfg.callbackPath}`,
+        runtimeCallbackUrl: `${runtimeAppUrl}${cfg.callbackPath}`,
+        clientIdConfigured: Boolean(process.env[cfg.clientIdEnv]?.trim()),
+        clientSecretConfigured: Boolean(process.env[cfg.clientSecretEnv]?.trim())
+      };
+    })
+  };
+}
+function handleStartAuth(provider) {
+  return async (_req, res) => {
+    const { state, nonce, codeVerifier, codeChallenge } = createOAuthState(provider);
+    const built = buildAuthorizationUrl(provider, { state, codeChallenge });
+    let authUrl;
+    let redirectUri;
+    if ("error" in built) {
+      pendingStates.delete(state);
+      const bridged = await callAuthBridge({
+        action: "oauth_authorize_url",
+        provider,
+        state,
+        codeChallenge,
+        redirectUri: getRedirectUri(provider, "runtime")
+      });
+      if (bridged.ok && bridged.data.url) {
+        pendingStates.set(state, {
+          provider,
+          nonceHash: sha256Hex(nonce),
+          codeVerifier,
+          mode: "direct",
+          expiresAt: Date.now() + STATE_TTL_MS
+        });
+        authUrl = bridged.data.url;
+        redirectUri = getRedirectUri(provider, "runtime");
+      } else {
+        if (!codeVerifier || !codeChallenge) {
+          res.status(500).json({ error: "PKCE initialization failed." });
+          return;
+        }
+        const supaAuth = buildSupabaseAuthorizeUrl(provider, {
+          codeChallenge,
+          redirectTo: getRedirectUri(provider, "runtime")
+        });
+        saveSupabasePkceNonce(provider, nonce, codeVerifier);
+        authUrl = supaAuth.url;
+        redirectUri = supaAuth.redirectTo;
+      }
+    } else {
+      authUrl = built.url;
+      redirectUri = built.redirectUri;
+    }
+    res.cookie(STATE_COOKIE_NAME, nonce, {
+      ...getStateCookieOptions(provider),
+      maxAge: STATE_TTL_MS
+    });
+    res.json({
+      provider,
+      url: authUrl,
+      redirectUri
+    });
+  };
+}
+function handleAuthCallback(provider) {
+  return async (req, res, next) => {
+    const cfg = OAUTH_PROVIDERS[provider];
+    const error = typeof req.query["error"] === "string" ? req.query["error"] : void 0;
+    const code = typeof req.query["code"] === "string" ? req.query["code"] : void 0;
+    const state = typeof req.query["state"] === "string" ? req.query["state"] : void 0;
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const stateNonce = cookies[STATE_COOKIE_NAME];
+    if (provider === "github" && !stateNonce && code && state && /^[a-f0-9]{64}$/.test(state)) {
+      next();
+      return;
+    }
+    res.clearCookie(STATE_COOKIE_NAME, getStateCookieOptions(provider));
+    const supaPkce = !state ? consumeSupabasePkceNonce(provider, stateNonce) : { ok: false };
+    if (supaPkce.ok) {
+      if (error || !code) {
+        res.status(400).type("html").send(renderOAuthCallbackHtml(provider, false, error || "Authentication cancelled."));
+        return;
+      }
+      const supabaseAuth = getSupabaseAuthConfig();
+      let accessToken;
+      let profile;
+      let exchangeError;
+      if (supabaseAuth) {
+        try {
+          const resp = await fetch(`${supabaseAuth.url}/auth/v1/token?grant_type=pkce`, {
+            method: "POST",
+            headers: { apikey: supabaseAuth.anonKey, "Content-Type": "application/json" },
+            body: JSON.stringify({ auth_code: code, code_verifier: supaPkce.codeVerifier })
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok || !data.access_token || !data.user?.id) {
+            exchangeError = data.msg || data.error_description || "Supabase PKCE exchange failed.";
+          } else {
+            accessToken = data.access_token;
+            profile = {
+              uid: data.user.id,
+              email: data.user.email ?? null,
+              displayName: data.user.user_metadata?.full_name || data.user.user_metadata?.name || data.user.email?.split("@")[0] || null,
+              photoURL: data.user.user_metadata?.avatar_url || data.user.user_metadata?.picture || null,
+              provider
+            };
+          }
+        } catch {
+          exchangeError = "Supabase PKCE exchange failed.";
+        }
+      } else {
+        const bridged = await callAuthBridge({
+          action: "oauth_pkce_exchange",
+          code,
+          codeVerifier: supaPkce.codeVerifier
+        });
+        if (!bridged.ok || !bridged.data.accessToken) {
+          exchangeError = bridged.ok ? "PKCE exchange failed." : bridged.error;
+        } else {
+          accessToken = bridged.data.accessToken;
+          profile = bridged.data.user;
+        }
+      }
+      if (!accessToken) {
+        res.status(supabaseAuth ? 400 : 503).type("html").send(renderOAuthCallbackHtml(provider, false, exchangeError || "Authentication failed."));
+        return;
+      }
+      const sessionId = crypto11.randomBytes(32).toString("hex");
+      saveOAuthSession(sessionId, provider, accessToken, profile);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...SESSION_COOKIE_BASE,
+        maxAge: SESSION_TTL_MS
+      });
+      res.type("html").send(renderOAuthCallbackHtml(provider, true));
+      return;
+    }
+    const consumed = consumeOAuthState(provider, state, stateNonce);
+    if (error || !code || !consumed.ok) {
+      res.status(400).type("html").send(renderOAuthCallbackHtml(provider, false, error || "Invalid OAuth state"));
+      return;
+    }
+    const clientId = process.env[cfg.clientIdEnv]?.trim();
+    const clientSecret = process.env[cfg.clientSecretEnv]?.trim();
+    const redirectUri = getRedirectUri(provider, "runtime");
+    if (!clientId || !clientSecret) {
+      const bridged = await callAuthBridge({
+        action: "oauth_exchange",
+        provider,
+        code,
+        redirectUri,
+        codeVerifier: consumed.codeVerifier
+      });
+      if (!bridged.ok || !bridged.data.accessToken) {
+        res.status(bridged.ok ? 500 : bridged.status).type("html").send(renderOAuthCallbackHtml(provider, false, bridged.ok ? "Token exchange failed" : bridged.error));
+        return;
+      }
+      const sessionId = crypto11.randomBytes(32).toString("hex");
+      saveOAuthSession(sessionId, provider, bridged.data.accessToken, bridged.data.user);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...SESSION_COOKIE_BASE,
+        maxAge: SESSION_TTL_MS
+      });
+      res.type("html").send(renderOAuthCallbackHtml(provider, true));
+      return;
+    }
+    try {
+      const body = new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        redirect_uri: redirectUri
+      });
+      if (cfg.usesPkce && consumed.codeVerifier) {
+        body.set("code_verifier", consumed.codeVerifier);
+      }
+      const tokenResp = await fetch(cfg.tokenUrl, {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        body
+      });
+      const tokenData = await tokenResp.json();
+      if (!tokenResp.ok || !tokenData.access_token) {
+        throw new Error(tokenData.error_description || tokenData.error || "Token exchange failed");
+      }
+      const profile = await fetchOAuthProfile(provider, tokenData.access_token);
+      const sessionId = crypto11.randomBytes(32).toString("hex");
+      saveOAuthSession(sessionId, provider, tokenData.access_token, profile);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...SESSION_COOKIE_BASE,
+        maxAge: SESSION_TTL_MS
+      });
+      res.type("html").send(renderOAuthCallbackHtml(provider, true));
+    } catch (err) {
+      console.error(`${cfg.label} OAuth callback error:`, err instanceof Error ? err.message : "unknown");
+      res.status(500).type("html").send(renderOAuthCallbackHtml(provider, false, "Token exchange failed"));
+    }
+  };
+}
+function registerOAuthRoutes(app2) {
+  app2.get("/api/auth/callbacks", (_req, res) => {
+    res.json(getAuthCallbacksSummary());
+  });
+  app2.post("/api/auth/email/send-otp", async (req, res) => {
+    const parsed = emailSchema.safeParse(req.body?.email);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Enter a valid email address." });
+      return;
+    }
+    const email = parsed.data.toLowerCase();
+    const supabaseAuth = getSupabaseAuthConfig();
+    const cooldown = checkOtpSendCooldown(`email:${sha256Hex(email)}`);
+    if (!cooldown.allowed) {
+      res.status(429).json({
+        error: `Wait ${cooldown.retryAfterSec}s before requesting another code.`,
+        retryAfterSec: cooldown.retryAfterSec
+      });
+      return;
+    }
+    if (!supabaseAuth) {
+      const bridged = await callAuthBridge({ action: "send_otp", email });
+      if (!bridged.ok) {
+        res.status(bridged.status).json({ error: bridged.error });
+        return;
+      }
+      res.json({ ok: true, email, otpLength: OTP_LENGTH, cooldownSec: 30 });
+      return;
+    }
+    try {
+      const resp = await fetch(`${supabaseAuth.url}/auth/v1/otp`, {
+        method: "POST",
+        headers: {
+          apikey: supabaseAuth.anonKey,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          email,
+          create_user: true
+        })
+      });
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({}));
+        res.status(400).json({
+          error: data.msg || data.error_description || "Could not send verification code."
+        });
+        return;
+      }
+      res.json({ ok: true, email, otpLength: OTP_LENGTH, cooldownSec: 30 });
+    } catch {
+      res.status(500).json({ error: "Could not send verification code." });
+    }
+  });
+  app2.post("/api/auth/email/verify-otp", async (req, res) => {
+    const parsed = otpVerifySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "Enter a valid 8-digit code." });
+      return;
+    }
+    const email = parsed.data.email.toLowerCase();
+    const supabaseAuth = getSupabaseAuthConfig();
+    if (!supabaseAuth) {
+      const bridged = await callAuthBridge({
+        action: "verify_otp",
+        email,
+        token: parsed.data.token
+      });
+      if (!bridged.ok || !bridged.data.accessToken || !bridged.data.user) {
+        res.status(bridged.ok ? 400 : bridged.status).json({
+          error: bridged.ok ? "Invalid or expired code." : bridged.error
+        });
+        return;
+      }
+      const sessionId = crypto11.randomBytes(32).toString("hex");
+      saveOAuthSession(sessionId, "email", bridged.data.accessToken, bridged.data.user);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...SESSION_COOKIE_BASE,
+        maxAge: SESSION_TTL_MS
+      });
+      res.json({ ok: true, user: bridged.data.user });
+      return;
+    }
+    try {
+      const resp = await fetch(`${supabaseAuth.url}/auth/v1/verify`, {
+        method: "POST",
+        headers: {
+          apikey: supabaseAuth.anonKey,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          type: "email",
+          email,
+          token: parsed.data.token
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.access_token || !data.user?.id) {
+        res.status(400).json({
+          error: data.msg || data.error_description || "Invalid or expired code."
+        });
+        return;
+      }
+      const userSummary = {
+        uid: data.user.id,
+        email: data.user.email || email,
+        displayName: data.user.user_metadata?.full_name || data.user.user_metadata?.name || email.split("@")[0] || null,
+        photoURL: data.user.user_metadata?.avatar_url ?? null,
+        provider: "email"
+      };
+      const sessionId = crypto11.randomBytes(32).toString("hex");
+      saveOAuthSession(sessionId, "email", data.access_token, userSummary);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...SESSION_COOKIE_BASE,
+        maxAge: SESSION_TTL_MS
+      });
+      res.json({ ok: true, user: userSummary });
+    } catch {
+      res.status(500).json({ error: "Verification failed." });
+    }
+  });
+  app2.get("/api/auth/github/url", handleStartAuth("github"));
+  app2.get("/api/auth/google/url", handleStartAuth("google"));
+  app2.get(
+    ["/auth/github/callback", "/auth/github/callback/"],
+    handleAuthCallback("github")
+  );
+  app2.get(
+    ["/auth/google/callback", "/auth/google/callback/"],
+    handleAuthCallback("google")
+  );
+  app2.get("/api/auth/status", (req, res) => {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const session = getOAuthSession(cookies[SESSION_COOKIE_NAME]);
+    res.json({
+      connected: Boolean(session),
+      provider: session?.provider ?? null,
+      user: session?.user ?? null
+    });
+  });
+  app2.post("/api/auth/logout", (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: "Forbidden origin" });
+      return;
+    }
+    const cookies = parseCookieHeader(req.headers.cookie);
+    deleteOAuthSession(cookies[SESSION_COOKIE_NAME]);
+    res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_BASE);
+    res.json({ ok: true });
+  });
+}
+
 // server.ts
 var app = express();
 app.set("trust proxy", 1);
@@ -12020,6 +12907,7 @@ app.use((req, res, next) => {
   }
   defaultJsonParser(req, res, next);
 });
+registerOAuthRoutes(app);
 var rateBuckets = /* @__PURE__ */ new Map();
 function rateLimit(maxPerMin = 40) {
   return (req, res, next) => {
@@ -12066,10 +12954,10 @@ app.get("/api/metrics", (_req, res) => {
   res.json(buildRuntimeMetricsSnapshot(listTasksForMetrics()));
 });
 app.post("/api/deploy/inspect", optionalAuth, rateLimit(20), async (req, res) => {
-  const schema = z5.object({
-    source: z5.enum(["workspace", "zip-archive", "current-repo"]).default("current-repo"),
-    projectId: z5.string().min(1).max(128).optional(),
-    archiveId: z5.string().min(1).max(128).optional()
+  const schema = z6.object({
+    source: z6.enum(["workspace", "zip-archive", "current-repo"]).default("current-repo"),
+    projectId: z6.string().min(1).max(128).optional(),
+    archiveId: z6.string().min(1).max(128).optional()
   });
   const parsed = schema.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -12089,7 +12977,7 @@ app.post("/api/deploy/inspect", optionalAuth, rateLimit(20), async (req, res) =>
     res.status(400).json({ error: err instanceof Error ? err.message : "Deployment inspection failed." });
   }
 });
-var urlSchema = z5.object({ url: z5.string().min(3).max(500) });
+var urlSchema = z6.object({ url: z6.string().min(3).max(500) });
 app.post("/api/domain/diagnose", rateLimit(30), async (req, res) => {
   const parsed = urlSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -12103,12 +12991,12 @@ app.post("/api/domain/diagnose", rateLimit(30), async (req, res) => {
     res.status(400).json({ error: err instanceof Error ? err.message : "Domain diagnostics failed." });
   }
 });
-var crawlSchema = z5.object({
-  url: z5.string().min(3).max(500),
-  maxPages: z5.number().int().min(1).max(20).optional(),
-  maxDepth: z5.number().int().min(0).max(3).optional(),
-  delayMs: z5.number().int().min(100).max(2e3).optional(),
-  respectRobots: z5.boolean().optional()
+var crawlSchema = z6.object({
+  url: z6.string().min(3).max(500),
+  maxPages: z6.number().int().min(1).max(20).optional(),
+  maxDepth: z6.number().int().min(0).max(3).optional(),
+  delayMs: z6.number().int().min(100).max(2e3).optional(),
+  respectRobots: z6.boolean().optional()
 });
 app.post("/api/crawl", rateLimit(15), async (req, res) => {
   const parsed = crawlSchema.safeParse(req.body);
@@ -12123,22 +13011,22 @@ app.post("/api/crawl", rateLimit(15), async (req, res) => {
     res.status(400).json({ error: err instanceof Error ? err.message : "Website crawl failed." });
   }
 });
-var chatSchema = z5.object({
-  prompt: z5.string().min(1).max(8e3),
-  projectId: z5.string().min(1).max(128).optional(),
-  history: z5.array(z5.object({ role: z5.enum(["user", "assistant"]), content: z5.string().max(4e3) })).max(16).optional(),
-  projectContext: z5.object({
-    name: z5.string().max(120).optional(),
-    websiteUrl: z5.string().max(500).optional(),
-    repoUrl: z5.string().max(500).optional(),
-    autonomyLevel: z5.number().int().min(1).max(5).optional(),
-    lastHealthScore: z5.number().min(0).max(100).nullable().optional()
+var chatSchema = z6.object({
+  prompt: z6.string().min(1).max(8e3),
+  projectId: z6.string().min(1).max(128).optional(),
+  history: z6.array(z6.object({ role: z6.enum(["user", "assistant"]), content: z6.string().max(4e3) })).max(16).optional(),
+  projectContext: z6.object({
+    name: z6.string().max(120).optional(),
+    websiteUrl: z6.string().max(500).optional(),
+    repoUrl: z6.string().max(500).optional(),
+    autonomyLevel: z6.number().int().min(1).max(5).optional(),
+    lastHealthScore: z6.number().min(0).max(100).nullable().optional()
   }).optional(),
-  tier: z5.enum(["fast", "general", "deep"]).optional(),
-  useSearchGrounding: z5.boolean().optional(),
-  useMapsGrounding: z5.boolean().optional(),
-  location: z5.object({ latitude: z5.number().min(-90).max(90), longitude: z5.number().min(-180).max(180) }).optional(),
-  archiveId: z5.string().min(1).max(128).optional()
+  tier: z6.enum(["fast", "general", "deep"]).optional(),
+  useSearchGrounding: z6.boolean().optional(),
+  useMapsGrounding: z6.boolean().optional(),
+  location: z6.object({ latitude: z6.number().min(-90).max(90), longitude: z6.number().min(-180).max(180) }).optional(),
+  archiveId: z6.string().min(1).max(128).optional()
 });
 app.post("/api/agent/chat", optionalAuth, rateLimit(25), async (req, res) => {
   const parsed = chatSchema.safeParse(req.body);
@@ -12173,8 +13061,8 @@ app.post("/api/agent/chat", optionalAuth, rateLimit(25), async (req, res) => {
 });
 app.post("/api/agent/stream", optionalAuth, rateLimit(25), async (req, res) => {
   const parsed = chatSchema.extend({
-    conversationId: z5.string().min(1).max(128).optional(),
-    taskId: z5.string().min(1).max(128).optional()
+    conversationId: z6.string().min(1).max(128).optional(),
+    taskId: z6.string().min(1).max(128).optional()
   }).safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid autonomous agent payload." });
@@ -12235,7 +13123,7 @@ app.get("/api/agent/tasks/:taskId", optionalAuth, (req, res) => {
   res.json(task);
 });
 app.post("/api/agent/cancel", optionalAuth, (req, res) => {
-  const schema = z5.object({ taskId: z5.string().min(1).max(128) });
+  const schema = z6.object({ taskId: z6.string().min(1).max(128) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Provide a valid taskId." });
@@ -12245,11 +13133,11 @@ app.post("/api/agent/cancel", optionalAuth, (req, res) => {
   const cancelled = cancelAutonomousTask(parsed.data.taskId, ownerId);
   res.json({ cancelled });
 });
-var researchSchema = z5.object({
-  mode: z5.enum(["keywords", "serp", "competitors", "content_outline", "alt_text", "local_seo"]),
-  query: z5.string().min(2).max(1200),
-  targetUrl: z5.string().max(500).optional(),
-  location: z5.object({ latitude: z5.number().min(-90).max(90), longitude: z5.number().min(-180).max(180) }).optional()
+var researchSchema = z6.object({
+  mode: z6.enum(["keywords", "serp", "competitors", "content_outline", "alt_text", "local_seo"]),
+  query: z6.string().min(2).max(1200),
+  targetUrl: z6.string().max(500).optional(),
+  location: z6.object({ latitude: z6.number().min(-90).max(90), longitude: z6.number().min(-180).max(180) }).optional()
 });
 app.post("/api/research/query", rateLimit(25), async (req, res) => {
   const parsed = researchSchema.safeParse(req.body);
@@ -12356,7 +13244,7 @@ ${query}`
   }
 });
 app.post("/api/github/inspect", rateLimit(25), async (req, res) => {
-  const schema = z5.object({ repo: z5.string().min(3).max(300) });
+  const schema = z6.object({ repo: z6.string().min(3).max(300) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Provide a public GitHub URL or owner/repo." });
@@ -12370,11 +13258,11 @@ app.post("/api/github/inspect", rateLimit(25), async (req, res) => {
   }
 });
 app.post("/api/github/file", rateLimit(40), async (req, res) => {
-  const schema = z5.object({
-    owner: z5.string().min(1).max(100),
-    repo: z5.string().min(1).max(100),
-    branch: z5.string().min(1).max(100),
-    filePath: z5.string().min(1).max(400)
+  const schema = z6.object({
+    owner: z6.string().min(1).max(100),
+    repo: z6.string().min(1).max(100),
+    branch: z6.string().min(1).max(100),
+    filePath: z6.string().min(1).max(400)
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12393,11 +13281,54 @@ app.post("/api/github/file", rateLimit(40), async (req, res) => {
     res.status(400).json({ error: err instanceof Error ? err.message : "Failed to fetch file." });
   }
 });
+app.get("/api/github/gateway/status", (_req, res) => {
+  res.json(getGitHubGatewayStatus());
+});
+app.post("/api/github/integration/complete", rateLimit(20), async (req, res) => {
+  const schema = z6.object({
+    code: z6.string().min(1).max(512),
+    state: z6.string().regex(/^[a-f0-9]{64}$/)
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ ok: false, error: "Missing or invalid GitHub authorization code/state." });
+    return;
+  }
+  const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+  let bearerToken = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  if (!bearerToken) {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const session = getOAuthSession(cookies[SESSION_COOKIE_NAME]);
+    if (session?.provider === "email" && session.accessToken) {
+      bearerToken = session.accessToken;
+    }
+  }
+  if (!bearerToken) {
+    res.status(401).json({
+      ok: false,
+      error: "Sign in with Hyper Copilot first to link a GitHub App installation."
+    });
+    return;
+  }
+  const result = await callGitHubCoordinator(
+    { action: "complete_oauth", code: parsed.data.code, state: parsed.data.state },
+    bearerToken
+  );
+  if (!result.ok) {
+    res.status(result.statusCode && result.statusCode >= 400 ? result.statusCode : 503).json({
+      ok: false,
+      deployed: result.deployed,
+      error: result.error || "Could not link GitHub App installation."
+    });
+    return;
+  }
+  res.json(result.data ?? { ok: true });
+});
 app.post("/api/terminal/run", optionalAuth, rateLimit(30), async (req, res) => {
-  const schema = z5.object({
-    command: z5.string().min(1).max(500),
-    projectId: z5.string().min(1).max(128).default("default"),
-    executionId: z5.string().max(64).optional()
+  const schema = z6.object({
+    command: z6.string().min(1).max(500),
+    projectId: z6.string().min(1).max(128).default("default"),
+    executionId: z6.string().max(64).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12418,9 +13349,9 @@ app.post("/api/terminal/run", optionalAuth, rateLimit(30), async (req, res) => {
   }
 });
 app.post("/api/terminal/cancel", optionalAuth, (req, res) => {
-  const schema = z5.object({
-    executionId: z5.string().min(1).max(64),
-    projectId: z5.string().min(1).max(128).default("default")
+  const schema = z6.object({
+    executionId: z6.string().min(1).max(64),
+    projectId: z6.string().min(1).max(128).default("default")
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12442,10 +13373,10 @@ app.get("/api/terminal/env", optionalAuth, rateLimit(20), async (req, res) => {
   }
 });
 app.post("/api/terminal/install", optionalAuth, rateLimit(15), async (req, res) => {
-  const schema = z5.object({
-    ecosystem: z5.enum(["npm", "pip"]),
-    package: z5.string().min(1).max(120),
-    projectId: z5.string().min(1).max(128).default("default")
+  const schema = z6.object({
+    ecosystem: z6.enum(["npm", "pip"]),
+    package: z6.string().min(1).max(120),
+    projectId: z6.string().min(1).max(128).default("default")
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12472,9 +13403,9 @@ app.get("/api/terminal/python-bridge", (_req, res) => {
   res.send(getPythonBridgeScript());
 });
 app.post("/api/workspace/sync", optionalAuth, rateLimit(30), async (req, res) => {
-  const schema = z5.object({
-    projectId: z5.string().min(1).max(128).default("default"),
-    files: z5.array(z5.object({ path: z5.string().min(1).max(300), content: z5.string().max(3e5) })).max(100)
+  const schema = z6.object({
+    projectId: z6.string().min(1).max(128).default("default"),
+    files: z6.array(z6.object({ path: z6.string().min(1).max(300), content: z6.string().max(3e5) })).max(100)
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12516,10 +13447,10 @@ app.get("/api/workspace/file", optionalAuth, async (req, res) => {
   res.json(result);
 });
 app.post("/api/workspace/file", optionalAuth, rateLimit(50), async (req, res) => {
-  const schema = z5.object({
-    projectId: z5.string().min(1).max(128).default("default"),
-    path: z5.string().min(1).max(300),
-    content: z5.string().max(5e5)
+  const schema = z6.object({
+    projectId: z6.string().min(1).max(128).default("default"),
+    path: z6.string().min(1).max(300),
+    content: z6.string().max(5e5)
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12535,15 +13466,15 @@ app.post("/api/workspace/file", optionalAuth, rateLimit(50), async (req, res) =>
   res.json(result);
 });
 app.patch("/api/workspace/file", optionalAuth, rateLimit(50), async (req, res) => {
-  const schema = z5.object({
-    projectId: z5.string().min(1).max(128).default("default"),
-    path: z5.string().min(1).max(300),
-    startLine: z5.number().int().min(1).optional(),
-    endLine: z5.number().int().min(1).optional(),
-    replacement: z5.string().max(2e5).optional(),
-    search: z5.string().max(2e5).optional(),
-    replace: z5.string().max(2e5).optional(),
-    replaceAll: z5.boolean().optional()
+  const schema = z6.object({
+    projectId: z6.string().min(1).max(128).default("default"),
+    path: z6.string().min(1).max(300),
+    startLine: z6.number().int().min(1).optional(),
+    endLine: z6.number().int().min(1).optional(),
+    replacement: z6.string().max(2e5).optional(),
+    search: z6.string().max(2e5).optional(),
+    replace: z6.string().max(2e5).optional(),
+    replaceAll: z6.boolean().optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12559,10 +13490,10 @@ app.patch("/api/workspace/file", optionalAuth, rateLimit(50), async (req, res) =
   res.json(result);
 });
 app.post("/api/workspace/rename", optionalAuth, rateLimit(40), async (req, res) => {
-  const schema = z5.object({
-    projectId: z5.string().min(1).max(128).default("default"),
-    from: z5.string().min(1).max(300),
-    to: z5.string().min(1).max(300)
+  const schema = z6.object({
+    projectId: z6.string().min(1).max(128).default("default"),
+    from: z6.string().min(1).max(300),
+    to: z6.string().min(1).max(300)
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12593,12 +13524,12 @@ app.delete("/api/workspace/file", optionalAuth, rateLimit(40), async (req, res) 
   res.json(result);
 });
 app.post("/api/workspace/lint", optionalAuth, rateLimit(60), async (req, res) => {
-  const schema = z5.object({
-    projectId: z5.string().min(1).max(128).default("default"),
-    path: z5.string().min(1).max(300),
-    content: z5.string().max(5e5).optional(),
-    startLine: z5.number().int().min(1).optional(),
-    endLine: z5.number().int().min(1).optional()
+  const schema = z6.object({
+    projectId: z6.string().min(1).max(128).default("default"),
+    path: z6.string().min(1).max(300),
+    content: z6.string().max(5e5).optional(),
+    startLine: z6.number().int().min(1).optional(),
+    endLine: z6.number().int().min(1).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12624,10 +13555,10 @@ app.post("/api/workspace/lint", optionalAuth, rateLimit(60), async (req, res) =>
   res.json(report);
 });
 app.post("/api/workspace/sync-from-zip", optionalAuth, rateLimit(20), async (req, res) => {
-  const schema = z5.object({
-    projectId: z5.string().min(1).max(128).default("default"),
-    archiveId: z5.string().min(1).max(128),
-    cleanFirst: z5.boolean().optional()
+  const schema = z6.object({
+    projectId: z6.string().min(1).max(128).default("default"),
+    archiveId: z6.string().min(1).max(128),
+    cleanFirst: z6.boolean().optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12676,10 +13607,10 @@ app.get("/api/workspace/export", optionalAuth, rateLimit(20), async (req, res) =
   }
 });
 app.post("/api/build/static", optionalAuth, rateLimit(20), async (req, res) => {
-  const schema = z5.object({
-    projectId: z5.string().min(1).max(128).default("default"),
-    entryPoint: z5.string().max(300).optional(),
-    archiveId: z5.string().max(128).optional()
+  const schema = z6.object({
+    projectId: z6.string().min(1).max(128).default("default"),
+    entryPoint: z6.string().max(300).optional(),
+    archiveId: z6.string().max(128).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12702,8 +13633,8 @@ app.post("/api/build/static", optionalAuth, rateLimit(20), async (req, res) => {
   res.status(record.status === "succeeded" ? 200 : 422).json(toPublicBuildSummary(record));
 });
 app.post("/api/website/validate", optionalAuth, rateLimit(25), async (req, res) => {
-  const schema = z5.object({
-    projectId: z5.string().min(1).max(128).default("default")
+  const schema = z6.object({
+    projectId: z6.string().min(1).max(128).default("default")
   });
   const parsed = schema.safeParse(req.body || {});
   if (!parsed.success) {
@@ -12723,14 +13654,14 @@ app.post("/api/website/validate", optionalAuth, rateLimit(25), async (req, res) 
   res.json({ ok: structure.ok && lint.ok, structure, lint });
 });
 app.post("/api/website/build", optionalAuth, rateLimit(15), async (req, res) => {
-  const schema = z5.object({
-    projectId: z5.string().min(1).max(128).default("default"),
-    title: z5.string().min(1).max(120).optional(),
-    cleanWorkspace: z5.boolean().optional(),
-    files: z5.array(
-      z5.object({
-        path: z5.string().min(1).max(260),
-        content: z5.string().max(25e4)
+  const schema = z6.object({
+    projectId: z6.string().min(1).max(128).default("default"),
+    title: z6.string().min(1).max(120).optional(),
+    cleanWorkspace: z6.boolean().optional(),
+    files: z6.array(
+      z6.object({
+        path: z6.string().min(1).max(260),
+        content: z6.string().max(25e4)
       })
     ).max(60).optional()
   });
@@ -12795,11 +13726,11 @@ app.get("/api/secrets", optionalAuth, (req, res) => {
   });
 });
 app.post("/api/secrets", optionalAuth, rateLimit(30), (req, res) => {
-  const schema = z5.object({
-    name: z5.string().min(2).max(64),
-    value: z5.string().min(1).max(8192),
-    scope: z5.enum(["workspace", "supabase", "api"]).optional(),
-    description: z5.string().max(160).optional()
+  const schema = z6.object({
+    name: z6.string().min(2).max(64),
+    value: z6.string().min(1).max(8192),
+    scope: z6.enum(["workspace", "supabase", "api"]).optional(),
+    description: z6.string().max(160).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12818,10 +13749,10 @@ app.post("/api/secrets", optionalAuth, rateLimit(30), (req, res) => {
   });
 });
 app.patch("/api/secrets/:id", optionalAuth, rateLimit(30), (req, res) => {
-  const schema = z5.object({
-    enabled: z5.boolean().optional(),
-    description: z5.string().max(160).optional(),
-    value: z5.string().min(1).max(8192).optional()
+  const schema = z6.object({
+    enabled: z6.boolean().optional(),
+    description: z6.string().max(160).optional(),
+    value: z6.string().min(1).max(8192).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12851,11 +13782,11 @@ app.get("/api/backend/status", optionalAuth, rateLimit(30), async (req, res) => 
   res.json(status);
 });
 app.post("/api/backend/probe", optionalAuth, rateLimit(25), async (req, res) => {
-  const schema = z5.object({
-    url: z5.string().min(4).max(1e3),
-    method: z5.enum(["GET", "HEAD", "POST"]).optional(),
-    headers: z5.record(z5.string(), z5.string()).optional(),
-    body: z5.string().max(64e3).optional()
+  const schema = z6.object({
+    url: z6.string().min(4).max(1e3),
+    method: z6.enum(["GET", "HEAD", "POST"]).optional(),
+    headers: z6.record(z6.string(), z6.string()).optional(),
+    body: z6.string().max(64e3).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12876,7 +13807,7 @@ app.post("/api/backend/supabase/projects", optionalAuth, rateLimit(20), async (r
   res.json({ projects: result.data });
 });
 app.post("/api/backend/supabase/functions", optionalAuth, rateLimit(20), async (req, res) => {
-  const schema = z5.object({ projectRef: z5.string().min(12).max(32) });
+  const schema = z6.object({ projectRef: z6.string().min(12).max(32) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Provide a valid Supabase projectRef." });
@@ -12892,7 +13823,7 @@ app.post("/api/backend/supabase/functions", optionalAuth, rateLimit(20), async (
   res.json({ functions: result.data });
 });
 app.post("/api/backend/supabase/secrets", optionalAuth, rateLimit(20), async (req, res) => {
-  const schema = z5.object({ projectRef: z5.string().min(12).max(32) });
+  const schema = z6.object({ projectRef: z6.string().min(12).max(32) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Provide a valid Supabase projectRef." });
@@ -12908,9 +13839,9 @@ app.post("/api/backend/supabase/secrets", optionalAuth, rateLimit(20), async (re
   res.json({ secrets: result.data });
 });
 app.post("/api/backend/supabase/secrets/set", optionalAuth, rateLimit(15), async (req, res) => {
-  const schema = z5.object({
-    projectRef: z5.string().min(12).max(32),
-    secrets: z5.array(z5.object({ name: z5.string().min(2).max(64), value: z5.string().min(1).max(8192) })).min(1).max(20)
+  const schema = z6.object({
+    projectRef: z6.string().min(12).max(32),
+    secrets: z6.array(z6.object({ name: z6.string().min(2).max(64), value: z6.string().min(1).max(8192) })).min(1).max(20)
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12927,9 +13858,9 @@ app.post("/api/backend/supabase/secrets/set", optionalAuth, rateLimit(15), async
   res.json({ ok: true, updatedCount: parsed.data.secrets.length });
 });
 app.delete("/api/backend/supabase/secrets", optionalAuth, rateLimit(15), async (req, res) => {
-  const schema = z5.object({
-    projectRef: z5.string().min(12).max(32),
-    names: z5.array(z5.string().min(2).max(64)).min(1).max(20)
+  const schema = z6.object({
+    projectRef: z6.string().min(12).max(32),
+    names: z6.array(z6.string().min(2).max(64)).min(1).max(20)
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -12946,7 +13877,7 @@ app.delete("/api/backend/supabase/secrets", optionalAuth, rateLimit(15), async (
   res.json({ ok: true, deletedCount: parsed.data.names.length });
 });
 app.post("/api/vault/encrypt", requireAuth, (req, res) => {
-  const schema = z5.object({ value: z5.string().min(1).max(4096) });
+  const schema = z6.object({ value: z6.string().min(1).max(4096) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Provide a non-empty secret value." });
@@ -12965,9 +13896,9 @@ app.post("/api/vault/encrypt", requireAuth, (req, res) => {
     res.status(500).json({ error: err instanceof Error ? err.message : "Encryption failed." });
   }
 });
-var zipUploadSchema = z5.object({
-  filename: z5.string().min(1).max(180).default("archive.zip"),
-  dataBase64: z5.string().min(4).max(Math.ceil(MAX_ZIP_UPLOAD_BYTES * 4 / 3) + 128)
+var zipUploadSchema = z6.object({
+  filename: z6.string().min(1).max(180).default("archive.zip"),
+  dataBase64: z6.string().min(4).max(Math.ceil(MAX_ZIP_UPLOAD_BYTES * 4 / 3) + 128)
 });
 app.post(
   "/api/zip/extract",
@@ -12997,13 +13928,13 @@ app.post(
     }
   }
 );
-var fileProcessSchema = z5.object({
-  filename: z5.string().min(1).max(180),
-  mimeType: z5.string().max(120).optional(),
-  action: z5.enum(["auto", "upload_and_analyze", "extract_zip", "inspect_code", "parse_data", "summarize"]).optional(),
-  dataBase64: z5.string().max(Math.ceil(MAX_ZIP_UPLOAD_BYTES * 4 / 3) + 256).optional(),
-  textContent: z5.string().max(2 * 1024 * 1024).optional(),
-  persistToStorage: z5.boolean().optional()
+var fileProcessSchema = z6.object({
+  filename: z6.string().min(1).max(180),
+  mimeType: z6.string().max(120).optional(),
+  action: z6.enum(["auto", "upload_and_analyze", "extract_zip", "inspect_code", "parse_data", "summarize"]).optional(),
+  dataBase64: z6.string().max(Math.ceil(MAX_ZIP_UPLOAD_BYTES * 4 / 3) + 256).optional(),
+  textContent: z6.string().max(2 * 1024 * 1024).optional(),
+  persistToStorage: z6.boolean().optional()
 });
 app.post(
   "/api/files/process",
@@ -13090,10 +14021,10 @@ app.get("/api/zip/:archiveId/search", optionalAuth, (req, res) => {
   res.json(result);
 });
 app.post("/api/zip/:archiveId/file", optionalAuth, rateLimit(40), (req, res) => {
-  const schema = z5.object({
-    path: z5.string().min(1).max(300),
-    content: z5.string().max(35e4),
-    summary: z5.string().max(200).optional()
+  const schema = z6.object({
+    path: z6.string().min(1).max(300),
+    content: z6.string().max(35e4),
+    summary: z6.string().max(200).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -13115,12 +14046,12 @@ app.post("/api/zip/:archiveId/file", optionalAuth, rateLimit(40), (req, res) => 
   res.json(result);
 });
 app.patch("/api/zip/:archiveId/file", optionalAuth, rateLimit(40), (req, res) => {
-  const schema = z5.object({
-    path: z5.string().min(1).max(300),
-    search: z5.string().min(1).max(12e4),
-    replace: z5.string().max(12e4),
-    replaceAll: z5.boolean().optional(),
-    summary: z5.string().max(200).optional()
+  const schema = z6.object({
+    path: z6.string().min(1).max(300),
+    search: z6.string().min(1).max(12e4),
+    replace: z6.string().max(12e4),
+    replaceAll: z6.boolean().optional(),
+    summary: z6.string().max(200).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -13143,9 +14074,9 @@ app.patch("/api/zip/:archiveId/file", optionalAuth, rateLimit(40), (req, res) =>
   res.json(result);
 });
 app.post("/api/zip/:archiveId/rename", optionalAuth, rateLimit(40), (req, res) => {
-  const schema = z5.object({
-    from: z5.string().min(1).max(300),
-    to: z5.string().min(1).max(300)
+  const schema = z6.object({
+    from: z6.string().min(1).max(300),
+    to: z6.string().min(1).max(300)
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -13225,10 +14156,10 @@ app.delete("/api/zip/:archiveId", optionalAuth, (req, res) => {
   res.json({ deleted });
 });
 app.post("/api/export/zip", async (req, res) => {
-  const schema = z5.object({
-    projectName: z5.string().min(1).max(120).default("hyper-copilot-export"),
-    files: z5.array(z5.object({ path: z5.string().min(1).max(300), content: z5.string().max(4e5) })).max(300),
-    reportMarkdown: z5.string().max(2e5).optional()
+  const schema = z6.object({
+    projectName: z6.string().min(1).max(120).default("hyper-copilot-export"),
+    files: z6.array(z6.object({ path: z6.string().min(1).max(300), content: z6.string().max(4e5) })).max(300),
+    reportMarkdown: z6.string().max(2e5).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -13283,9 +14214,9 @@ app.get("/api/git/clones", optionalAuth, (req, res) => {
   res.json({ clones: listClonedReposForOwner(ownerId) });
 });
 app.post("/api/git/clone", optionalAuth, rateLimit(10), async (req, res) => {
-  const schema = z5.object({
-    repoUrl: z5.string().min(5).max(300),
-    branch: z5.string().max(160).optional()
+  const schema = z6.object({
+    repoUrl: z6.string().min(5).max(300),
+    branch: z6.string().max(160).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -13324,10 +14255,10 @@ app.get("/api/git/:cloneId/file", optionalAuth, async (req, res) => {
   res.json(result);
 });
 app.put("/api/git/:cloneId/file", optionalAuth, async (req, res) => {
-  const schema = z5.object({
-    path: z5.string().min(1).max(300),
-    content: z5.string().max(5e5),
-    summary: z5.string().max(200).optional()
+  const schema = z6.object({
+    path: z6.string().min(1).max(300),
+    content: z6.string().max(5e5),
+    summary: z6.string().max(200).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -13388,9 +14319,9 @@ app.delete("/api/git/:cloneId", optionalAuth, async (req, res) => {
   res.json({ deleted });
 });
 app.post("/api/seo/schema", rateLimit(20), async (req, res) => {
-  const schema = z5.object({
-    url: z5.string().min(4).max(500).optional(),
-    html: z5.string().max(15e5).optional()
+  const schema = z6.object({
+    url: z6.string().min(4).max(500).optional(),
+    html: z6.string().max(15e5).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success || !parsed.data.html && !parsed.data.url) {
@@ -13419,10 +14350,10 @@ app.post("/api/seo/schema", rateLimit(20), async (req, res) => {
   }
 });
 app.post("/api/seo/intelligence", optionalAuth, rateLimit(12), async (req, res) => {
-  const schema = z5.object({
-    url: z5.string().min(4).max(500),
-    competitorUrls: z5.array(z5.string().min(4).max(500)).max(3).optional(),
-    maxPages: z5.number().int().min(1).max(10).optional()
+  const schema = z6.object({
+    url: z6.string().min(4).max(500),
+    competitorUrls: z6.array(z6.string().min(4).max(500)).max(3).optional(),
+    maxPages: z6.number().int().min(1).max(10).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -13461,15 +14392,15 @@ app.post("/api/seo/intelligence", optionalAuth, rateLimit(12), async (req, res) 
   }
 });
 app.post("/api/seo/implement", optionalAuth, rateLimit(15), async (req, res) => {
-  const schema = z5.object({
-    target: z5.enum(["clone", "workspace"]),
-    targetId: z5.string().min(1).max(128),
-    canonicalUrl: z5.string().min(6).max(500),
-    siteName: z5.string().min(1).max(120),
-    description: z5.string().min(5).max(320),
-    htmlPath: z5.string().max(300).optional(),
-    routes: z5.array(z5.string().max(200)).max(200).optional(),
-    createRobotsAndSitemap: z5.boolean().optional()
+  const schema = z6.object({
+    target: z6.enum(["clone", "workspace"]),
+    targetId: z6.string().min(1).max(128),
+    canonicalUrl: z6.string().min(6).max(500),
+    siteName: z6.string().min(1).max(120),
+    description: z6.string().min(5).max(320),
+    htmlPath: z6.string().max(300).optional(),
+    routes: z6.array(z6.string().max(200)).max(200).optional(),
+    createRobotsAndSitemap: z6.boolean().optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -13488,10 +14419,10 @@ app.post("/api/seo/implement", optionalAuth, rateLimit(15), async (req, res) => 
   }
 });
 app.post("/api/reports/export", rateLimit(20), async (req, res) => {
-  const schema = z5.object({
-    url: z5.string().min(4).max(500),
-    format: z5.enum(["markdown", "json", "csv"]).default("markdown"),
-    maxPages: z5.number().int().min(1).max(8).optional()
+  const schema = z6.object({
+    url: z6.string().min(4).max(500),
+    format: z6.enum(["markdown", "json", "csv"]).default("markdown"),
+    maxPages: z6.number().int().min(1).max(8).optional()
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -13511,9 +14442,9 @@ app.post("/api/reports/export", rateLimit(20), async (req, res) => {
   }
 });
 app.post("/api/firebase/audit", optionalAuth, rateLimit(20), async (req, res) => {
-  const schema = z5.object({
-    source: z5.enum(["clone", "workspace", "zip-archive", "current-repo"]).default("current-repo"),
-    targetId: z5.string().max(128).optional()
+  const schema = z6.object({
+    source: z6.enum(["clone", "workspace", "zip-archive", "current-repo"]).default("current-repo"),
+    targetId: z6.string().max(128).optional()
   });
   const parsed = schema.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -13532,9 +14463,9 @@ app.post("/api/firebase/audit", optionalAuth, rateLimit(20), async (req, res) =>
   }
 });
 app.post("/api/supabase/audit", optionalAuth, rateLimit(20), async (req, res) => {
-  const schema = z5.object({
-    source: z5.enum(["clone", "workspace", "zip-archive", "current-repo"]).default("current-repo"),
-    targetId: z5.string().max(128).optional()
+  const schema = z6.object({
+    source: z6.enum(["clone", "workspace", "zip-archive", "current-repo"]).default("current-repo"),
+    targetId: z6.string().max(128).optional()
   });
   const parsed = schema.safeParse(req.body ?? {});
   if (!parsed.success) {
@@ -13553,9 +14484,9 @@ app.post("/api/supabase/audit", optionalAuth, rateLimit(20), async (req, res) =>
   }
 });
 app.post("/api/env/audit", optionalAuth, rateLimit(20), async (req, res) => {
-  const schema = z5.object({
-    source: z5.enum(["clone", "workspace", "zip-archive", "current-repo"]).default("current-repo"),
-    targetId: z5.string().max(128).optional()
+  const schema = z6.object({
+    source: z6.enum(["clone", "workspace", "zip-archive", "current-repo"]).default("current-repo"),
+    targetId: z6.string().max(128).optional()
   });
   const parsed = schema.safeParse(req.body ?? {});
   if (!parsed.success) {

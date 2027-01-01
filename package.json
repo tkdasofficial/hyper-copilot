@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test server/ssrf.test.ts server/seoAudit.test.ts server/terminalPolicy.test.ts server/achievementEngine.test.ts server/zipService.test.ts server/fileProcessor.test.ts server/workbench.test.ts server/platformModules.test.ts server/seoEngine.test.ts server/staticWebsiteBuilder.test.ts src/lib/responseClassifier.test.ts src/lib/artifacts.test.ts"
+    "test": "tsx --test server/ssrf.test.ts server/seoAudit.test.ts server/terminalPolicy.test.ts server/achievementEngine.test.ts server/zipService.test.ts server/fileProcessor.test.ts server/workbench.test.ts server/platformModules.test.ts server/seoEngine.test.ts server/staticWebsiteBuilder.test.ts server/oauthCallbacks.test.ts servers/cloudflare/workers/github-gateway/index.test.ts src/lib/responseClassifier.test.ts src/lib/artifacts.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -42,6 +42,7 @@
     "supabase": "^3.8.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "wrangler": "^4.177.0"
   }
 }

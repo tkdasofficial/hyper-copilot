@@ -6,7 +6,7 @@ import {
   maskSecretValue,
 } from './vault.ts';
 import { validatePublicUrlResolved } from './ssrf.ts';
-import { PUBLIC_CONFIG } from '../supabase/config/index.ts';
+import { PUBLIC_CONFIG } from '../servers/supabase/config/index.ts';
 import { redactSecretsInText } from './zipService.ts';
 
 export interface StoredSecretRecord {

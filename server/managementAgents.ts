@@ -250,10 +250,17 @@ export async function auditSupabaseProjectSource(params: {
 }): Promise<SupabaseProjectAuditReport> {
   const src = await resolveFileSource(params);
   const paths = await src.listPaths();
-  const migrationFiles = paths.filter((p) => p.startsWith('supabase/migrations/') && p.endsWith('.sql'));
+  const migrationFiles = paths.filter(
+    (p) => (p.startsWith('servers/supabase/migrations/') || p.startsWith('supabase/migrations/')) && p.endsWith('.sql'),
+  );
   const edgeFunctions = paths
-    .filter((p) => p.startsWith('supabase/functions/') && p.endsWith('/index.ts'))
-    .map((p) => p.split('/')[2]);
+    .filter(
+      (p) => (p.startsWith('servers/supabase/functions/') || p.startsWith('supabase/functions/')) && p.endsWith('/index.ts'),
+    )
+    .map((p) => {
+      const parts = p.split('/');
+      return parts[0] === 'servers' ? parts[3] : parts[2];
+    });
 
   const tablesSet = new Set<string>();
   const rlsSet = new Set<string>();

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  ChevronLeft,
   Layers,
   LogOut,
   Pencil,
@@ -108,7 +109,7 @@ export const Sidebar: React.FC<{
             aria-label="Close navigation menu"
             className="w-8 h-8 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-sidebar-accent transition-colors lg:hidden cursor-pointer"
           >
-            <X className="w-[18px] h-[18px]" />
+            <ChevronLeft className="w-[18px] h-[18px]" />
           </button>
         </div>
 
@@ -276,9 +277,9 @@ export const Sidebar: React.FC<{
           )}
         </div>
 
-        {/* Workspace footer */}
-        <div className="border-t border-sidebar-border/80 p-3">
-          {user ? (
+        {/* Workspace footer (signed-in accounts only) */}
+        {user && (
+          <div className="border-t border-sidebar-border/80 p-3">
             <div className="flex items-center justify-between gap-2 pl-2 pr-1">
               <div className="min-w-0">
                 <div className="truncate text-[13px] font-medium text-foreground">
@@ -296,13 +297,8 @@ export const Sidebar: React.FC<{
                 <LogOut className="w-4 h-4" />
               </button>
             </div>
-          ) : (
-            <div className="flex items-center justify-between px-2.5 py-1.5 rounded-full bg-sidebar-accent/45 text-[12px] text-muted-foreground">
-              <span className="font-medium text-foreground/85">Local workspace</span>
-              <span>Saved on device</span>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </aside>
     </>
   );
